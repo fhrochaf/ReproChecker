@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from flow_reproassesslsm_st1.config import INPUTS_PATH, OUTPUT_DIR, PDF_DIR
-from flow_reproassesslsm_st1.crews.reprochecker_crew.reprochecker_crew import ReproCheckerCrew
-from flow_reproassesslsm_st1.main import ReproCheckFlow
+from flow_reproassesslsm.config import INPUTS_PATH, OUTPUT_DIR, PDF_DIR
+from flow_reproassesslsm.crews.reprochecker_crew.reprochecker_crew import ReproCheckerCrew
+from flow_reproassesslsm.main import ReproCheckFlow
 
 if __name__ == "__main__":
     print(f"INPUTS_PATH = {INPUTS_PATH.resolve()}")

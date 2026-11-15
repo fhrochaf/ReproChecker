@@ -11,7 +11,7 @@ from crewai.core.providers.human_input import (
 )
 from rapidfuzz import fuzz
 
-from flow_reproassesslsm_st1.models import (
+from flow_reproassesslsm.models import (
     AvailabilityOutput,
     DatasetAvailabilityEntry,
     DatasetEntry,

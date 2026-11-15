@@ -1,5 +1,9 @@
 # LSM ReproChecker
 
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+
+![alt text](cover.png)
+
 A [CrewAI](https://crewai.com) flow that automatically screens publications on landslide mapping (LSM) to check their detection methods and assess their reproducibility.
 
 ## What it does
@@ -13,6 +17,8 @@ A [CrewAI](https://crewai.com) flow that automatically screens publications on l
 5. **Report compilation** — a `report_elaborator` agent combines the consolidated dataset/method findings, the availability summary, and the dataset availability reference into a final `reproducibility_status` (`REPRODUCIBLE` / `PARTIALLY_REPRODUCIBLE` / `NOT_REPRODUCIBLE`) plus a short assessment.
 
 Results are written back into the input CSV and saved as a JSON report per publication in the configured output directory.
+
+![alt text](crew_schema.png)
 
 ## Agents
 

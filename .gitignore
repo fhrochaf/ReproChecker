@@ -224,12 +224,9 @@ __marimo__/
 .claude
 
 tests/
-output/
-output_fullPDF/
-output_fullPDF_with_guardrails/
-output_fullPDF_with_guardrails_3passes/
-output_fullPDF_with_guardrails_3passes_simplified/
-output_fullPDF_with_human_review/
-output_obsolete/
+output*/
+publications/
 obsolete/
 documentation_publication/
+reprochecker_viewer/
+scripts/

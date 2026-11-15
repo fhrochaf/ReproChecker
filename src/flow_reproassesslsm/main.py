@@ -3,14 +3,14 @@ import pandas as pd
 import json
 import argparse
 
-from flow_reproassesslsm_st1.crews.reprochecker_crew.reprochecker_crew import ReproCheckerCrew
-from flow_reproassesslsm_st1.models import (
+from flow_reproassesslsm.crews.reprochecker_crew.reprochecker_crew import ReproCheckerCrew
+from flow_reproassesslsm.models import (
     DatasetEntry,
     ReproCheckState,
     ReproducibilityReport,
 )
-from flow_reproassesslsm_st1.config import DATASET_AVAILABILITY_REFERENCE, INPUTS_PATH, OUTPUT_DIR, REPORT_TAIL_NAME
-from flow_reproassesslsm_st1.utils import (
+from flow_reproassesslsm.config import DATASET_AVAILABILITY_REFERENCE, INPUTS_PATH, OUTPUT_DIR, REPORT_TAIL_NAME
+from flow_reproassesslsm.utils import (
     _ensure_str_columns,
     _get_row,
     _row_has_prefilled_availability,

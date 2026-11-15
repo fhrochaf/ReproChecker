@@ -7,7 +7,7 @@ filter_landslide_mapping_paper:
     description of the results. Exclude papers that only describe landslide
     inventories, landslide susceptibility mapping methods, or that are
     review articles. Do not assume details the abstract doesn't state; if
-    ambiguous, lean toward EXCLUDE and say why in the reason.
+    ambiguous, lean toward INCLUDE and say why in the reason.
 
     Abstract:
     {abstract}
@@ -133,12 +133,14 @@ check_artifact_availability:
   expected_output: >
     Return only the structured fields, no explanatory prose beyond the required short text fields. A summary including:
     - Access status of the publication page: ACCESSIBLE / NOT_ACCESSIBLE
-    - Data availability status: MENTIONED / NOT_MENTIONED
+    - Data availability status: MENTIONED / NOT_MENTIONED (MENTIONED if a link is given, or if a source is named without
+        a retrieval link; NOT_MENTIONED if neither is indicated)
     - data_links: one entry per dataset you can identify from the page (data
       availability section, repository links, supplementary material), each
       with its name/type, source/provider if named, the retrieval link, and
       a per-entry status of MENTIONED (with a link when provieded), or NOT_MENTIONED. Leave empty if none found.
-    - Code availability status: MENTIONED / NOT_MENTIONED
+    - Code availability status: MENTIONED / NOT_MENTIONED (MENTIONED if a link is given, or if a source is named without
+        a retrieval link; NOT_MENTIONED if neither is indicated)
     - code_links: one entry per code/software artifact you can identify from
       the page (code availability section, repository links), each with a
       short name/label, method_type (use CUSTOM_CODE if it's a repository of
