@@ -229,4 +229,11 @@ publications/
 obsolete/
 documentation_publication/
 reprochecker_viewer/
-scripts/
+TODO.md
+# ReproChecker run folders (data; keep out of git)
+runs/
+ClAUDE.md
+docs/*
+!docs/images/
+
+.gitignore

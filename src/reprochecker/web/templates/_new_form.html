@@ -1,0 +1,69 @@
+{# New-run form, shared by the front page and /new. Expects `form` (previous values) in the context. #}
+<form class="panel" method="post" action="/runs" enctype="multipart/form-data">
+  {% set source = form.source or "request" %}
+  <fieldset class="choice">
+    <legend>Start from</legend>
+    <div class="seg seg-radio">
+      <input type="radio" id="src-request" name="source" value="request" {{ "checked" if source == "request" }}>
+      <label for="src-request">A description</label>
+      <input type="radio" id="src-query" name="source" value="query" {{ "checked" if source == "query" }}>
+      <label for="src-query">A Scopus query</label>
+    </div>
+    <div class="choice-pane" data-for="request">
+      <label for="request">What should be audited?</label>
+      <textarea id="request" name="request" rows="3" class="prose"
+        placeholder="e.g. Journal articles proposing automated methods for X from remote-sensing data, 2020–2025, in English.">{{ form.request or "" }}</textarea>
+      <p class="help">A Scopus query is built from this description; you can review and edit it before the search.</p>
+    </div>
+    <div class="choice-pane" data-for="query">
+      <label for="q">Scopus query</label>
+      <textarea id="q" name="query" rows="3" spellcheck="false" placeholder="TITLE-ABS-KEY(...) AND PUBYEAR > 2019 ...">{{ form.query or '' }}</textarea>
+      <p class="help">Used exactly as written; no query is built.</p>
+    </div>
+  </fieldset>
+
+  <div class="fields">
+    <div><label for="name">Run name</label>
+      <input type="text" id="name" name="name" value="{{ form.name or '' }}" placeholder="default: date and time"></div>
+    <div><label for="max_results">Max. Scopus records</label>
+      <input type="number" id="max_results" name="max_results" min="1" value="{{ form.max_results or '' }}" placeholder="all"></div>
+  </div>
+  <div class="check"><input type="checkbox" id="e2e" name="end_to_end" value="true"><label for="e2e">Run end to end, without review gates</label></div>
+
+  <div class="subsection">
+    <h3>Location</h3>
+    <p class="help">By default the run directory is created in <code>runs/</code>, next to where ReproChecker was started. Choose another directory to keep the run elsewhere.</p>
+    <label for="location">Directory <span class="muted">(optional)</span></label>
+    <div class="inline-field">
+      <input type="text" id="location" name="location" value="{{ form.location or '' }}" placeholder="runs/ (default)">
+      <button type="button" data-browse="#location">Browse…</button>
+    </div>
+    <p class="help" data-browse-msg hidden></p>
+  </div>
+
+  <div class="subsection">
+    <h3>Study files</h3>
+    <p class="help">The packaged example templates are used unless you choose your own files. They are copied into the run directory and can be edited later under <em>Study files</em>.</p>
+    <div class="pickers">
+      {% for key, fname, desc, accept in [
+          ("definitions", "definitions.yaml", "Study text, label classes, output schemas", ".yaml,.yml"),
+          ("agents", "agents.yaml", "Agent prompts and models", ".yaml,.yml"),
+          ("domain_reference", "Domain reference", "Markdown background for the agents", ".md,.txt")] %}
+      <div class="picker" data-picker>
+        <div class="picker-text">
+          <div class="picker-name">{{ fname }}</div>
+          <div class="help" style="margin:0">{{ desc }}</div>
+          <div class="picker-file" data-file>Template</div>
+        </div>
+        <div class="row">
+          <label class="btn file-btn">Choose file<input type="file" name="{{ key }}" accept="{{ accept }}"></label>
+          <button type="button" class="ghost" data-clear hidden>Use template</button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="check"><input type="checkbox" id="nodr" name="no_domain_reference" value="true"><label for="nodr">Run without a domain reference</label></div>
+  </div>
+
+  <div class="row" style="margin-top:20px"><button class="primary" type="submit">Create and start</button></div>
+</form>

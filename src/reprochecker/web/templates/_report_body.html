@@ -1,0 +1,29 @@
+{# One paper's report, with no assumed fields: every key shows under its own name. #}
+{% macro show(value) -%}
+  {%- if value is none -%}
+    <span class="muted">none</span>
+  {%- elif value is sameas true -%}
+    yes
+  {%- elif value is sameas false -%}
+    no
+  {%- elif value is mapping -%}
+    <dl class="kv-list">
+      {%- for k, v in value.items() -%}
+      <div><dt>{{ k.replace("_", " ") }}</dt><dd>{{ show(v) }}</dd></div>
+      {%- endfor -%}
+    </dl>
+  {%- elif value is sequence and value is not string -%}
+    {%- if value | length == 0 -%}
+      <span class="muted">none</span>
+    {%- else -%}
+      <ul class="report-list">{% for item in value %}<li>{{ show(item) }}</li>{% endfor %}</ul>
+    {%- endif -%}
+  {%- else -%}
+    {{ value }}
+  {%- endif -%}
+{%- endmacro %}
+<dl class="kv-list">
+  {% for k, v in report.items() %}
+  <div><dt>{{ k.replace("_", " ") }}</dt><dd>{{ show(v) }}</dd></div>
+  {% endfor %}
+</dl>

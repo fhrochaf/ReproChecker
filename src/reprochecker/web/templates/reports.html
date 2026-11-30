@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Reports · {{ name }}{% endblock %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="tool-body">
+<section class="section">
+  <div class="head"><h2>Reports</h2>
+    <span class="muted small">{{ cards | length }} paper{{ "s" if cards | length != 1 }}</span></div>
+  {% if not cards %}
+    <p class="muted">No reports yet. They are written when the export stage finishes.</p>
+  {% endif %}
+  <div class="report-cards">
+  {% for c in cards %}
+    <article class="report-card">
+      <h3 class="report-title">{{ c.title or c.eid }}</h3>
+      <p class="muted small">{% if c.authors %}{{ c.authors }}{% endif %}{% if c.doi %}{% if c.authors %} · {% endif %}<a href="https://doi.org/{{ c.doi }}">doi:{{ c.doi }}</a>{% endif %}</p>
+      {% if c.abstract %}<p class="report-abstract">{{ c.abstract }}</p>{% endif %}
+      {% if c.chips %}
+      <div class="chips">{% for k, v in c.chips %}<span class="chip"><span class="muted">{{ k }}</span> {{ v }}</span>{% endfor %}</div>
+      {% endif %}
+      <details class="report-detail" hx-get="/runs/{{ name }}/reports/{{ c.eid }}" hx-trigger="toggle once"
+               hx-target="#report-body-{{ loop.index }}" hx-swap="innerHTML">
+        <summary>Report</summary>
+        <div id="report-body-{{ loop.index }}" class="report-body"><p class="muted small">Loading…</p></div>
+      </details>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+</div>
+{% endblock %}

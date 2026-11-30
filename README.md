@@ -1,191 +1,314 @@
-# LSM ReproChecker
+# ReproChecker
 
+[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg)](https://www.python.org/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![LangGraph](https://img.shields.io/badge/built%20with-LangGraph-1C3C3C.svg)](https://www.langchain.com/langgraph)
 
-![alt text](cover.png)
+![ReproChecker web interface](docs/images/ui_cover.png)
 
-A [CrewAI](https://crewai.com) flow that automatically screens publications on landslide mapping (LSM) to check their detection methods and assess their reproducibility.
+An agentic pipeline that audits a body of scientific literature for **potential reproducibility**: whether the method a paper proposes could be reproduced from the code and data its authors made available.
 
-## What it does
+## 📋 Table of Contents
 
-`ReproCheckFlow` (`src/flow_reproassesslsm_st1/main.py`) processes one publication at a time from a Scopus export CSV:
+- [Overview](#-overview)
+- [Features](#-features)
+- [Installation](#-installation)
+- [Configuration](#-configuration)
+- [Quick Start](#-quick-start)
+- [The Pipeline](#-the-pipeline)
+- [Web Interface](#-web-interface)
+- [Command Line](#-command-line)
+- [Run Directories](#-run-directories)
+- [Adapting ReproChecker to Another Field](#-adapting-reprochecker-to-another-field)
+- [Project Structure](#-project-structure)
+- [Development](#-development)
+- [License](#-license)
 
-1. **Filter** — an `abstract_screener` agent reads the abstract and decides whether the paper is actually about a landslide mapping *method* (`INCLUDE`/`EXCLUDE`), as opposed to an inventory, susceptibility mapping, or review paper. The decision is written back to the CSV so it's never re-run for that row.
-2. **Availability check** — skipped if the CSV row already has prefilled `Webpage_*` availability columns (see [Prefilled availability](#prefilled-availability)); otherwise an `availability_web_scraper` agent visits the publication's DOI page to check for data/code availability statements and links.
-3. **Paper analysis** — a `paper_analyzer` agent reads the paper's PDF once (via RAG search or full-text, see [PDF reading modes](#pdf-reading-modes)) in a single `analyze_paper` task to extract every dataset used and the authors' own novel landslide mapping method. This task is run once by default, configurable to run multiple independent passes reconciled by fuzzy consensus (see [Multi-run consensus](#multi-run-consensus)). Every extracted excerpt is also checked by a guardrail against the actual PDF text before it's accepted (see [Guardrails](#guardrails-verbatim-fuzzy-matching)).
-4. **Dataset availability research** — for any consolidated dataset not yet catalogued in the project's dataset availability reference, a `dataset_availability_researcher` agent searches the web for its real-world access status and the reference is updated for future runs (see [Dataset availability reference](#dataset-availability-reference)).
-5. **Report compilation** — a `report_elaborator` agent combines the consolidated dataset/method findings, the availability summary, and the dataset availability reference into a final `reproducibility_status` (`REPRODUCIBLE` / `PARTIALLY_REPRODUCIBLE` / `NOT_REPRODUCIBLE`) plus a short assessment.
+## 🔎 Overview
 
-Results are written back into the input CSV and saved as a JSON report per publication in the configured output directory.
+ReproChecker does not run the code of the papers it audits. It establishes whether a reproduction **can be attempted**: are the datasets obtainable, is the authors' implementation available, and do the links in the paper still lead somewhere useful?
 
-![alt text](crew_schema.png)
+You describe the literature you want to audit, or give a Scopus query directly. ReproChecker then:
 
-## Agents
+- builds a Scopus query from your description (if needed) and retrieves the records;
+- screens the abstracts for scope;
+- finds or downloads the full text of each included paper;
+- extracts the datasets and methods each paper uses, and checks code and data link it gives;
+- researches how each third-party dataset can be obtained;
+- classifies each paper into a reproducibility class (`DIRECT`, `PARTIAL`, `NOT`, `UNDETERMINED`), with a justification.
 
-Defined in `src/flow_reproassesslsm_st1/crews/reprochecker_crew/config/agents.yaml`, wired up in `reprochecker_crew.py`:
+You can review and correct the output of stages before the next one starts, or let the pipeline run end to end.
 
-| Agent | Role | LLM | Tools |
-|---|---|---|---|
-| `abstract_screener` | Fast triage from the abstract alone: INCLUDE/EXCLUDE with a reason | `llm_local` (local Ollama model) | — |
-| `paper_analyzer` | Extracts dataset and novel-method reproducibility info from the full paper in one pass | `llm_large` (remote/larger model) | `PDFSearchTool` (RAG) or `PDFFullTextTool`, plus the `lsm_domain_instructions` skill |
-| `availability_web_scraper` | Visits the DOI page to confirm real-world data/code availability | `llm_large` | `PublicationAvailabilityTool` |
-| `dataset_availability_researcher` | Web-searches the real-world access status of datasets not yet in the reference cache | `llm_large` | `TavilySearchTool` |
-| `report_elaborator` | Synthesizes everything into one final structured report; never introduces new claims | `llm_large` | — |
+The pipeline is **domain-neutral**. What counts as a dataset, a method or a reproducibility class is defined in YAML files per run. The packaged example targets remote-sensing-based landslide mapping.
 
-`llm_local`/`llm_large` are configured in `src/flow_reproassesslsm_st1/config.py`. Splitting cheap triage (local model) from the heavier extraction/synthesis work (larger model) keeps cost and rate limits down — all agents are additionally capped at `MAX_RPM = 5` requests/minute.
+## ✨ Features
 
-### PDF reading modes
+### Literature Retrieval
+- **Query building**: an agent turns a plain-language request into a Scopus advanced-search query, and the query is checked for mistakes Scopus does not report.
+- **Traceable search**: Scopus retrieval is kept with its timestamp and raw API responses, so the search can be documented and repeated.
+- **Full-text acquisition**: reads PDFs from your own publications directory, or downloads them via the Elsevier API or Unpaywall.
 
-`paper_analyzer` reads the PDF one of two ways, toggled by `--use-full-text-tool`:
+### Paper Analysis
+- **Abstract screening** with a reason for all the inclusion or exclusion.
+- **Multi-pass extraction** of datasets and methods, reconciled by vote, with quotes verified against the full text.
+- **Link checking**: landing pages, code repositories and data links are resolved and inspected.
+- **Dataset availability research**: web search for how each external dataset can be obtained (free, paid, not obtainable).
 
-- **Default (RAG)**: `PDFSearchTool` embeds and chunks the PDF (OpenAI `text-embedding-3-small`) into a per-paper Chroma collection, and the agent retrieves the top-matching chunks per query.
-- **Full text** (`--use-full-text-tool`): `PDFFullTextTool` dumps the entire extracted PDF text into the agent's context in one call — no chunking/retrieval, so nothing is missed due to an imperfect search query, at the cost of a much larger prompt.
+### Human in the Loop
+- **Review gates** after each stage: approve, rerun with feedback, or abort.
+- **Editable outputs**: files on disk are the source of truth; edit them while a run waits and the next stage uses your version.
+- **Human overrides** are stored next to the pipeline's values, so both are kept.
+- **Incremental reruns**: only new, failed or changed papers are processed again.
 
-## Multi-run consensus
+### Interfaces
+- **Local web interface** to create, follow, review and edit runs.
+- **Command-line interface** sharing the same service layer, so a run can be started in one and continued in the other.
 
-Extraction is inherently noisy — the same paper read twice can turn up slightly different dataset/method lists. To reduce this, `analyze_paper` can be run multiple independent times (`reprochecker_crew.py::_repeat_task`), producing one `PaperAnalysisOutput` per run — configurable per invocation via `--multi-run-count` (default `1`, i.e. a single pass with no consensus reconciliation).
+## 🚀 Installation
 
-`utils.merge_entries` (`src/flow_reproassesslsm_st1/utils.py`) then reconciles the runs per check into one list:
-
-1. **Cluster by fuzzy name match** — every entry from every run is folded into a cluster with any existing entry whose *normalized* name scores `>=75` on RapidFuzz `token_set_ratio` (`NAME_CLUSTER_THRESHOLD`). Normalization strips parenthetical citations and turns `-`/`_`/`/` into spaces, so e.g. `"Faster-RCNN"` and `"Faster R-CNN (Ren et al. 2016)"` cluster together even though they don't match verbatim.
-2. **Majority vote** — a cluster only survives into the final result if it has entries from at least `min_votes` of the runs. `min_votes` defaults to `min(2, number of runs)`: still 2 whenever there are 2+ runs (a dataset/method only one run found is dropped as likely a hallucination or a one-off misread), but relaxes to 1 when `--multi-run-count 1` is used, since a single run can never produce 2 agreeing votes.
-3. **Pick a representative** — within a surviving cluster, the entry with a non-null `link` wins (preferring the run that actually found the retrieval link); ties are broken by whichever entry has the most non-null fields (`source`, `link`, `verbatim`).
-
-This consensus step runs entirely in Python between crew kickoffs — the Flow (`main.py::run_repro_check`) pulls the raw task outputs from `self._crew._analysis_runs` and merges their `datasets`/`methods` lists separately before handing the result to `report_elaborator`.
-
-## Guardrails: verbatim fuzzy-matching
-
-Every `analyze_paper` task run (`src/flow_reproassesslsm_st1/tools/guardrails.py`) is attached a CrewAI task **guardrail** via `make_verbatim_guardrail`, which runs after each individual run and can force a retry before the output is accepted:
-
-- Any entry with `status: MENTIONED` must include a `verbatim` excerpt; a `MENTIONED` entry with no excerpt fails the guardrail outright.
-- The excerpt is fuzzy-matched against the paper's actual extracted PDF text (`pdfplumber`, cached per PDF) using RapidFuzz `partial_ratio`. It must score `>=80` (`FUZZY_MATCH_THRESHOLD`) — a lower score means the agent likely paraphrased or fabricated the quote, and the guardrail fails with a message telling the agent to quote verbatim or mark the entry `NOT_MENTIONED`.
-- If an entry also has a `link`, the link itself must fuzzy-match (`>=80`, `LINK_FUZZY_MATCH_THRESHOLD`) *inside* that entry's own verbatim excerpt — catching a URL the agent guessed/inferred rather than one actually printed next to the quote.
-- Matching first normalizes typographic characters (smart quotes, en/em dashes) that PDFs use but LLM transcriptions usually don't reproduce exactly, and retries a "despaced" comparison (all whitespace stripped) to tolerate spacing artifacts from `pdfplumber`'s text extraction on multi-column layouts.
-
-This guardrail is what actually enforces grounding: it runs independently on each multi-run pass (not just once on the consolidated result), so a hallucinated dataset/method has to survive fuzzy verification on every pass before it can even reach the consensus step above.
-
-## Dataset availability reference
-
-A paper may name a dataset (e.g. `Sentinel-2 imagery`) without linking it, or cite a source that isn't a retrieval link. Rather than have `report_elaborator` guess whether such a dataset is realistically obtainable, the Flow maintains a small cache of researched availability facts, keyed by dataset name, at `crews/reprochecker_crew/skills/dataset_availability_reference/dataset_availability_reference.json` (path in `config.DATASET_AVAILABILITY_REFERENCE`). Each entry has a `summary`, an `availability` verdict (`PUBLIC_FREE`/`PUBLIC_REG`/`COMMERCIAL`/`RESTRICTED`/`VARIES`, with provider notes), and a `verified_via` source URL. It ships pre-populated with common remote-sensing datasets (Sentinel-1/2, SRTM, Landsat, ASTER GDEM, Copernicus DEM, etc.).
-
-For every paper, `main.py::_resolve_dataset_availability_reference`:
-
-1. Fuzzy-matches each consolidated dataset name against the reference's keys (`utils.missing_dataset_names`, same `NAME_CLUSTER_THRESHOLD` logic as [multi-run consensus](#multi-run-consensus)) to find which ones aren't covered yet.
-2. If any are missing, runs `dataset_research_crew` — the `dataset_availability_researcher` agent, backed by `TavilySearchTool` — once for the whole batch of missing names, and appends the results to the JSON file (`utils.append_dataset_reference_entries`) so future papers referencing the same dataset skip this step entirely.
-3. Builds a slim, availability-only context (`utils.dataset_reference_context`: just `name` → `availability` for whichever reference entries match this paper's datasets) and passes it to `compile_final_report_from_consolidated` as supporting context — it does not override what the paper itself says, but lets the report distinguish "not linked but PUBLIC_FREE elsewhere" from "not linked and effectively unobtainable."
-
-## Prefilled availability
-
-If a CSV row already has `Webpage_Access_Status == "ACCESSIBLE"` plus at least one of `Webpage_Data_Status`/`Webpage_Code_Status` filled in (`utils._row_has_prefilled_availability`), the Flow skips `availability_web_scraper` entirely and reuses those columns (`utils._availability_from_row`) — including translating older/manual prefill vocabularies (e.g. `AVAILABLE`/`NOT_AVAILABLE`, `FOUND`/`NOT_FOUND`) into the current `MENTIONED`/`NOT_MENTIONED` schema. This lets a batch of availability checks be done once (e.g. by hand, or in an earlier pass) and reused across reruns of the reproducibility checks without re-scraping.
-
-## Project layout
-
-- `src/flow_reproassesslsm_st1/` — the CrewAI flow, crew, agents, tasks, and Pydantic models
-  - `main.py` — `ReproCheckFlow` (the flow graph) and the `kickoff`/`plot`/`run_with_trigger` CLI entry points
-  - `crews/reprochecker_crew/config/` — `agents.yaml` and `tasks.yaml` defining agent roles and task prompts
-  - `crews/reprochecker_crew/skills/lsm_domain_instructions/` — domain-knowledge skill (`SKILL.md`) given to `paper_analyzer`
-  - `crews/reprochecker_crew/skills/dataset_availability_reference/` — the JSON cache of researched dataset availability facts (see [Dataset availability reference](#dataset-availability-reference))
-  - `tools/custom_tool.py` — `PublicationAvailabilityTool` (DOI-page scraper) and `PDFFullTextTool`
-  - `tools/guardrails.py` — the verbatim fuzzy-match guardrail
-  - `utils.py` — multi-run consensus (`merge_entries`), dataset availability reference helpers, CSV row helpers, prefilled-availability coercion
-  - `models.py` — Pydantic schemas for every task output and the Flow's state
-  - `config.py` — paths, LLM configs, embedding config
-- `publications/` — source PDFs (named `<EID>.pdf`) and the Scopus CSV export used as input
-- `output*/` — generated per-publication reproducibility reports (JSON); the active output directory is set by `OUTPUT_DIR` in `config.py`
-- `scripts/` — batch/utility scripts (abstract filtering, DOI/link checks, PDF sampling, etc.)
-- `tests/` — pytest suite covering the crew config, filter step, and flow
-
-## Prerequisites
-
-Before running the flow, you need:
-
-1. **A Scopus export CSV** — the input CSV listing the publications to process. It must contain at least:
-   - `EID` — a unique identification ID for each publication.
-   - `Abstract` — the publication's abstract text.
-   - `DOI` — the publication's DOI.
-
-   This project uses a CSV exported directly from the results of a query on [Scopus.com](https://www.scopus.com) (`;`-separated, with the standard Scopus export columns such as `Authors`, `Title`, `Year`, `DOI`, `Abstract`, `EID`, etc.). The path to this CSV is set in `INPUTS_PATH` in [src/flow_reproassesslsm_st1/config.py](src/flow_reproassesslsm_st1/config.py).
-
-2. **A PDF of each publication you want analyzed** (only required for papers that pass the abstract filter and go through the reproducibility checks). Place the PDF in `publications/` and **rename it to match the publication's `EID`**, e.g. `2-s2.0-85130393221.pdf` for the row where `EID` is `2-s2.0-85130393221`.
-
-## Setup
-
-Requires Python >=3.10,<3.14 and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.10–3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
+git clone https://github.com/fhrochaf/ReproChecker.git
+cd ReproChecker
 uv sync
 ```
 
-Add required API keys (e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `TAVILY_API_KEY` for `dataset_availability_researcher`'s web search) to a `.env` file. A local [Ollama](https://ollama.com) instance is used for `abstract_screener` (`llm_local`), so make sure it's running if you use the default config.
+### Main Dependencies
 
-## Serving local LLMs with Ollama
+- `langgraph` / `langchain`: agent orchestration and LLM calls
+- `pydantic`: structured agent outputs
+- `httpx`: Scopus, Elsevier and Unpaywall APIs
+- `fastapi` / `jinja2`: local web interface
+- `typer`: command-line interface
 
-```bash
-# Pull the desired model (only required once)
-ollama pull qwen3
+## ⚙ Configuration
 
-# Verify that the model is available locally
-ollama list
+### API Credentials
 
-# (Optional) Test the model interactively
-ollama run qwen3
-
-# Start the Ollama server only if it is not already running
-# (On Windows, Ollama is typically started automatically.)
-ollama serve
-```
-
-## Running
-
-Three CLI commands are exposed via `pyproject.toml`'s `[project.scripts]`:
+Copy the example file and fill in your keys:
 
 ```bash
-uv run kickoff [OPTIONS]                   # batch-process rows from the input CSV
-uv run plot                                # generate a flow diagram (flow.html)
-uv run run_with_trigger '<json_payload>'   # run the flow once, from an explicit JSON payload
+cp .env.example .env
 ```
 
-### `uv run kickoff` options
+```bash
+OPENAI_API_KEY=your_key        # LLM calls
+SCOPUS_API_KEY=your_key        # Scopus Search API
+TAVILY_API_KEY=your_key        # web search and page reading for the agents
 
-`kickoff()` (`main.py`) iterates every row of the input CSV in order and runs `ReproCheckFlow` on each, skipping:
-- rows that already have a saved output report,
-- rows where `Filter_Decision`, `Human_Filter_Decision` is `EXCLUDE`, or `Webpage_Access_Status` is `NOT_ACCESSIBLE`.
+# Optional
+SCOPUS_INSTTOKEN=your_token    # Scopus COMPLETE view outside an entitled network
+UNPAYWALL_EMAIL=your_email     # download open-access PDFs from Unpaywall
+REPROCHECKER_RUNS_DIR=./runs   # where run directories are created
+```
 
-| Flag | Default | Meaning |
+| Variable | Used for |
+|---|---|
+| `OPENAI_API_KEY` | LLM calls. The default model can be replaced by any `provider:model` supported by LangChain, per agent |
+| `SCOPUS_API_KEY` | Scopus Search API, and full-text retrieval from the Elsevier API |
+| `TAVILY_API_KEY` | Web search for dataset availability, and reading web pages; without it, pages are fetched directly |
+| `SCOPUS_INSTTOKEN` | Optional. The Scopus `COMPLETE` view (which includes abstracts) needs an institutional network or this token |
+| `UNPAYWALL_EMAIL` | Optional. Contact e-mail Unpaywall requires, to download open-access PDFs |
+
+### Obtaining Credentials
+
+- **Scopus / Elsevier**: create an API key on the [Elsevier Developer Portal](https://dev.elsevier.com).
+- **Tavily**: create an API key at [tavily.com](https://tavily.com).
+- **OpenAI** (or another LLM provider): create an API key in the provider's dashboard.
+
+## 🏁 Quick Start
+
+Open the web interface:
+
+```bash
+uv run reprochecker ui          # opens http://127.0.0.1:8765
+```
+
+Then fill in the **New run** form on the cover, with either a description of the literature or a Scopus query.
+
+Or start a run from the command line:
+
+```bash
+# 1. Create a run from a description (a Scopus query is built from it)
+uv run reprochecker new "Journal articles proposing methods for X, 2020-2025" --name my_run
+
+# 2. The run stops at the first review gate; inspect it
+uv run reprochecker status my_run
+
+# 3. Approve and continue, or rerun the stage with feedback
+uv run reprochecker approve my_run
+uv run reprochecker rerun my_run -f "also include Y"
+```
+
+## 🧭 The Pipeline
+
+![ReproChecker pipeline](reprochecker_pipeline.png)
+
+| # | Stage | What it does |
 |---|---|---|
-| `--max-papers N` | unlimited | Stop after successfully processing `N` papers in this invocation |
-| `--check-paper-only EID` | none | Restrict the run to a single row, matched by `EID` |
-| `--wait-seconds N` | `60` | Seconds to wait before retrying a row that raised an exception |
-| `--max-retries N` | `2` | Max retry attempts per row before giving up and moving to the next one |
-| `--use-full-text-tool` | off | Give `paper_analyzer` the full extracted PDF text (`PDFFullTextTool`) instead of the default `PDFSearchTool` RAG retrieval |
-| `--with-human-intervention` | off | Pause after **every** task for human review, via CrewAI's native `Task(human_input=True)`: the agent's answer is shown in the terminal and you can type feedback to send it back for another pass, or press Enter to accept and move on |
-| `--guardrail-max-retries N` | `3` | Max retries per task when the verbatim guardrail (see [Guardrails](#guardrails-verbatim-fuzzy-matching)) rejects an output, before giving up and accepting the last attempt |
-| `--multi-run-count N` | `1` | Independent runs of `analyze_paper`, reconciled by majority vote when `N >= 2` (see [Multi-run consensus](#multi-run-consensus)) |
+| 1 | `build_query` | An agent turns your request into a Scopus advanced-search query (skipped if you provide one) |
+| 2 | `scopus_search` | Retrieves all records via the Scopus Search API into the masterlist, `scopus_search.csv` |
+| 3 | `screen_abstracts` | An agent decides from each abstract whether the paper is in scope, with a reason |
+| 4 | `acquire_fulltext` | Finds each included paper's full text in your publications directory, or downloads it |
+| 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods; links are resolved and inspected |
+| 6 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus) |
+| 7 | `assess_papers` | Classifies each paper using the definitions of the reproducibility classes |
+| 8 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
 
-Examples:
+Each stage is followed by a **review gate**. At a gate you can:
 
-```bash
-# Process the whole CSV, retrying failures up to 3 times with a 2-minute backoff
-uv run kickoff --max-retries 3 --wait-seconds 120
+- **Approve** the output (after editing it, if needed) and continue;
+- **Rerun** the stage, optionally with feedback for its agent;
+- **Abort** the run.
 
-# Re-run a single paper, forcing full-text mode instead of RAG search
-uv run kickoff --check-paper-only 2-s2.0-85130393221 --use-full-text-tool
+A finished or stopped run can be run again from any stage. Later stages are reset, and per-paper stages skip unchanged papers unless you ask to redo each paper. Gates can be switched off to run end to end.
 
-# Process only the next 5 not-yet-processed papers (e.g. for a spot check)
-uv run kickoff --max-papers 5
-
-# Review every task's output by hand before it's accepted, and give the
-# guardrail a couple more tries before giving up on a verbatim match
-uv run kickoff --with-human-intervention --guardrail-max-retries 5
-
-# Higher-confidence extraction: 3 independent analyze_paper runs, reconciled by consensus
-uv run kickoff --check-paper-only 2-s2.0-85130393221 --multi-run-count 3
-```
-
-### `uv run run_with_trigger`
-
-Runs the flow once from an explicit JSON payload instead of iterating the CSV — useful for testing a single publication or wiring the flow into an external trigger:
+## 🖥 Web Interface
 
 ```bash
-uv run run_with_trigger '{"publication_id": "2-s2.0-85130393221", "pdf_file": "2-s2.0-85130393221.pdf", "doi": "10.xxxx/xxxx", "abstract": "...", "use_full_text_tool": false}'
+uv run reprochecker ui
 ```
+
+The interface runs locally only (bound to `127.0.0.1`). Stages run in background processes, so you can close the page and come back later.
+
+Each run page shows the pipeline as a line of stations, the flow of the corpus (records identified, screened, retrieved and assessed), and a review panel when a gate is reached:
+
+![A run waiting for review](docs/images/ui_review.png)
+
+From the interface you can:
+
+- create runs from a description or from your own Scopus query, optionally in another directory and with your own study files;
+- follow progress live, with an optional desktop notification when a review is needed;
+- review each stage's outputs and approve, rerun with feedback, or abort;
+- cancel and continue a run, or run it again from any stage;
+- read per-paper reports with the assigned classes;
+- edit the study files and the run configuration;
+- see token usage and the event trace.
+
+The study files can be edited as forms, without touching YAML.
+
+## ⌨ Command Line
+
+| Command | Description |
+|---|---|
+| `reprochecker new "<request>" --name <run>` | Create a run from a description |
+| `reprochecker status <run>` | Stage overview and pending review |
+| `reprochecker approve <run>` | Continue after reviewing or editing the outputs |
+| `reprochecker rerun <run> -f "<feedback>"` | Rerun the current stage with feedback |
+| `reprochecker abort <run>` | Stop the run at the pending review |
+| `reprochecker run <run>` | Start or continue a run until the next review gate |
+| `reprochecker restart <run>` | Run a run again from a stage (also a finished one) |
+| `reprochecker cancel <run>` | Stop at the next safe point |
+| `reprochecker config <run> --set key=value` | Change the run configuration |
+| `reprochecker usage <run>` | Token usage per agent and model |
+| `reprochecker list` | List runs |
+| `reprochecker ui` | Start the web interface |
+
+Useful options for `new`:
+
+| Option | Description |
+|---|---|
+| `--query "..."` | Use your own Scopus query instead of generating one |
+| `--end-to-end` | Run without review gates |
+| `--max-results N` | Cap the number of Scopus records |
+| `--definitions`, `--agents`, `--domain-reference` | Supply your own study files |
+
+Prefix commands with `uv run` (or activate the virtual environment). Run `uv run reprochecker <command> --help` for all options.
+
+## 💾 Run Directories
+
+Each run is a self-contained directory that holds everything needed to inspect, resume or publish the audit:
+
+```
+runs/<name>/
+  run.yaml                        configuration (gates, models, retries, Scopus options)
+  agents.yaml                     agent prompts and models
+  definitions.yaml                study description, label classes, output schemas
+  domain_reference.md             domain background for the agents
+  request.md                      your original request
+  manifest.json                   stage status, output hashes, review decision
+  scopus_search.csv               the masterlist: one row per paper
+  dataset_access_reference.json   how each dataset can be obtained
+  summary.json                    corpus flow and class counts
+  01_search/                      search_metadata.json, scopus_raw.jsonl
+  pdfs/                           full texts, if no publications directory is set
+  logs/                           trace.jsonl (LLM calls), worker.log
+  .state/                         checkpoint used to resume the run
+```
+
+### The Masterlist
+
+`scopus_search.csv` has one row per paper. Each stage adds its own columns:
+
+| Stage | Columns |
+|---|---|
+| `screen_abstracts` | `Screening_Decision`, `Screening_Reason` |
+| `acquire_fulltext` | `Fulltext_File`, `Fulltext_Source` |
+| `analyze_papers` | `Datasets`, `Methods`, `Landing_Page`, `Link_Checks`, `Analysis_Notes` |
+| `assess_papers` | `Reproducibility_Status`, `Reproducibility_Justification` |
+
+- **Corrections**: a human correction to a column `X` goes in a column `Human_X`. The pipeline uses the human value but keeps both.
+- **Failures**: papers that still fail after the configured retries are flagged (`RC_Status = FAILED`), and the run continues with the others.
+
+### Search Records
+
+- `search_metadata.json` records the request, the query and one entry per retrieval. Scopus results change over time, so rerunning the search adds a retrieval instead of replacing it.
+- `scopus_raw.jsonl` holds the API responses exactly as received. The masterlist can be rebuilt from it without spending quota.
+
+> **Note on queries:** Scopus applies `AND NOT` last, so any limit placed after it (`PUBYEAR`, `LANGUAGE`, `DOCTYPE`) becomes part of what is excluded. Put all limits before `AND NOT`, and `AND NOT` at the very end. ReproChecker warns about this.
+
+### Publications Directory
+
+Set the **publications directory** (`fulltext.pdf_dir`, asked in the review after abstract screening) to a directory with PDFs named `<EID>.pdf`. Papers not found there are downloaded into it from the Elsevier API (with your Scopus key) or from Unpaywall (if `UNPAYWALL_EMAIL` is set). Without it, the run uses its own `pdfs/` directory.
+
+## 🔧 Adapting ReproChecker to Another Field
+
+Three files define a study. Defaults are copied from `src/reprochecker/templates/` into each run.
+
+| File | Contents |
+|---|---|
+| `definitions.yaml` | `study`: topic, inclusion and exclusion criteria, what counts as reference data. `classes`: label set with a definition per label (dataset roles, link access, obtainability, implementation availability, reproducibility status and its decision table). `schemas`: the agents' structured outputs, built into Pydantic models at load time |
+| `domain_reference.md` | Background knowledge for the agents that need it (query builder, abstract screener, paper analyzer) |
+| `agents.yaml` | Domain-neutral prompts that pull in `{study.*}`, `{classes.*}` and output schemas from the definitions, plus a model per agent |
+
+All three are validated when a run is created, before any LLM call. They can be passed with `--definitions`, `--agents` and `--domain-reference`, or edited per run in the web interface (**Study files**). What the pipeline relies on (core fields, label sets used by the outputs, study texts used by the prompts) is locked and marked as such.
+
+## 📂 Project Structure
+
+```
+ReproChecker/
+├── src/reprochecker/
+│   ├── cli.py              # command-line interface
+│   ├── runtime.py          # service layer shared by the CLI and the web interface
+│   ├── runs.py             # run directories and manifest
+│   ├── masterlist.py       # scopus_search.csv helpers
+│   ├── definitions.py      # study definitions → Pydantic models
+│   ├── tracing.py          # local JSONL trace with token usage
+│   ├── agents/             # agent registry
+│   ├── graph/              # LangGraph pipeline, stage nodes and review gates
+│   ├── stages/             # Scopus search, full text, paper analysis
+│   ├── templates/          # default study files
+│   └── web/                # local web interface (FastAPI + htmx)
+├── tests/                  # offline test suite
+├── docs/                   # design notes and images
+├── scripts/                # sampling helpers for manual checks
+├── runs/                   # run directories (default location)
+└── pyproject.toml
+```
+
+## 🛠 Development
+
+```bash
+uv run pytest
+```
+
+The tests run offline: Scopus is mocked and the LLM agents are faked.
+
+## 📄 License
+
+This project is licensed under the GNU General Public License v3.0. See [LICENSE.txt](LICENSE.txt).
+
+## 🏷 Keywords
+
+`reproducibility` `open science` `systematic review` `LLM agents` `LangGraph` `Scopus` `research software` `remote sensing`

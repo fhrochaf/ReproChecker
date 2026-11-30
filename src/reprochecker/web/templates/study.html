@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Study files · {{ name }}{% endblock %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="tool-body">
+
+<div class="study-nav">
+  <nav class="seg" aria-label="Study file">
+    {% for key, info in files.items() %}
+      <a href="/runs/{{ name }}/study/{{ key }}" class="{{ 'on' if key == which }}">{{ info[0] | file_label }}</a>
+    {% endfor %}
+  </nav>
+  <p class="muted small" style="margin:0">{{ files[which][1] }}. Changes apply to stages that run after saving.</p>
+</div>
+
+<div class="study-tools">
+  <div class="row">
+    {% if which == "domain_reference" %}
+      <a class="btn {{ 'on' if mode == 'view' }}" href="/runs/{{ name }}/study/{{ which }}?mode=view">Read</a>
+      <a class="btn {{ 'on' if mode == 'text' }}" href="/runs/{{ name }}/study/{{ which }}?mode=text">Edit</a>
+    {% elif mode == "text" %}
+      <a class="btn" href="/runs/{{ name }}/study/{{ which }}">Back to the editor</a>
+    {% else %}
+      <a class="small muted" href="/runs/{{ name }}/study/{{ which }}?mode=text">Advanced: edit as text</a>
+    {% endif %}
+  </div>
+  {% if not disabled %}
+  <form method="post" action="/runs/{{ name }}/study/{{ which }}/upload" enctype="multipart/form-data">
+    <input type="hidden" name="base_hash" value="{{ base_hash }}">
+    <label class="btn file-btn">Replace with a file…<input type="file" name="file" data-autosubmit
+      accept="{{ '.md,.txt' if which == 'domain_reference' else '.yaml,.yml' }}"></label>
+  </form>
+  {% endif %}
+</div>
+
+{% if message %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if error %}<div class="msg bad" role="alert">{{ error }}</div>{% endif %}
+
+{% if disabled %}
+  <div class="panel flat empty">This run has no domain reference (run.yaml → files.domain_reference is empty).</div>
+{% elif mode == "form" and which == "definitions" %}
+  {% include "_edit_definitions.html" %}
+{% elif mode == "form" and which == "agents" %}
+  {% include "_edit_agents.html" %}
+{% elif mode == "view" %}
+  <article class="panel markdown">{{ html }}</article>
+{% else %}
+<form method="post" action="/runs/{{ name }}/study/{{ which }}" class="editor-frame">
+  <input type="hidden" name="base_hash" value="{{ base_hash }}">
+  <input type="hidden" name="mode" value="text">
+  <div class="editor-bar">
+    <span class="editor-title">{{ files[which][0] | file_label }}</span>
+    {% if active %}<span class="muted small">The run is being processed; saving is disabled.</span>{% endif %}
+    <div class="spacer"></div>
+    <button name="action" value="validate" type="submit">Validate</button>
+    <button class="primary" name="action" value="save" type="submit" {% if active %}disabled{% endif %}>Save</button>
+  </div>
+  <textarea class="editor" name="content" spellcheck="{{ 'true' if which == 'domain_reference' else 'false' }}"
+    aria-label="{{ files[which][0] | file_label }}">{{ content }}</textarea>
+</form>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,40 @@
+{# The cover: name and purpose, the illustration, the runs and the New-run form. #}
+<section class="hero">
+  <div class="hero-text">
+    <h1 class="wordmark">{% with mark_class = "mark-lg" %}{% include "_mark.html" %}{% endwith %}<span>Repro<b>Checker</b></span></h1>
+    <div class="eyebrow">Reproducibility audit of the literature</div>
+    <p class="lede">Describe a body of literature, or give a Scopus query. ReproChecker retrieves the papers, reads them, checks the links their authors give, and tells you which methods could be reproduced from what was shared.</p>
+  </div>
+  <div class="cover-art">
+    <canvas class="fig-canvas" data-seed="cover" aria-hidden="true"></canvas>
+  </div>
+</section>
+
+<div class="cover-grid">
+  <section class="section">
+    <div class="head"><h2>Runs</h2><span class="muted small">Each run is a self-contained audit: a search, its papers, and every decision made along the way.</span></div>
+    <div class="runs">
+      {% for r in cover_runs %}
+        <a class="run-card" href="/runs/{{ r.name }}">
+          <div class="run-card-top">
+            <span class="title">{{ r.name }}{% if r.external %} <span class="tag">other directory</span>{% endif %}</span>
+            <span class="chip {{ r.state_class }}">{{ r.state_label }}</span>
+          </div>
+          <div class="req">{{ r.request }}</div>
+          <div class="run-card-foot">
+            <div class="mini" aria-hidden="true">{% for s in r.stops %}<i class="{{ s }}"></i>{% endfor %}</div>
+            <span class="muted small">{{ r.created_at[:10] }}</span>
+          </div>
+        </a>
+      {% else %}
+        <div class="empty">No runs yet. Start one with the form.</div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="section" id="new">
+    <div class="head"><h2>New run</h2><span class="muted small">Creates a run directory and starts the pipeline</span></div>
+    {% if error %}<div class="msg bad" role="alert">{{ error }}</div>{% endif %}
+    {% include "_new_form.html" %}
+  </section>
+</div>

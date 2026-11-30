@@ -1,0 +1,96 @@
+{# Structured editor for the study definitions. Field names match study_editor.definitions_from_form. #}
+<form method="post" action="/runs/{{ name }}/study/definitions/form" class="struct-editor">
+  <input type="hidden" name="base_hash" value="{{ base_hash }}">
+  <button type="submit" name="action" value="validate" class="sr-only" tabindex="-1">Validate</button>
+
+  <div class="editor-actions">
+    <span>{% if dirty %}<strong>Unsaved changes.</strong>{% else %}What the pipeline looks for, and how it labels it.{% endif %}</span>
+    <div class="spacer"></div>
+    <button type="submit" name="action" value="validate">Validate</button>
+    <button type="submit" name="action" value="save" class="primary" {% if active %}disabled title="The run is being processed"{% endif %}>Save</button>
+  </div>
+
+  {# ------------------------------------------------ study texts #}
+  <section class="struct-section">
+    <h2>Study</h2>
+    <p class="help">Texts that describe the study. Agents' prompts use them as <code>{study.&lt;name&gt;}</code>. Texts used by a prompt can be edited but not removed.</p>
+    {% for s in model.study %}{% set i = loop.index0 %}
+    <div class="struct-row">
+      <div class="struct-key">
+        <input type="text" name="study_key_{{ i }}" value="{{ s.key }}" {% if s.locked %}readonly{% endif %} aria-label="Name">
+        {% if s.locked %}<span class="lock" title="Used in an agent prompt">in use</span>{% endif %}
+      </div>
+      <textarea name="study_val_{{ i }}" rows="2" class="prose-input" aria-label="{{ s.key }}">{{ s.value }}</textarea>
+      {% if not s.locked %}<button type="submit" name="action" value="del_study:{{ s.key }}" class="ghost danger icon" title="Remove">✕</button>{% else %}<span></span>{% endif %}
+    </div>
+    {% endfor %}
+    <button type="submit" name="action" value="add_study" class="ghost">+ Add study text</button>
+  </section>
+
+  {# ------------------------------------------------ label sets #}
+  <section class="struct-section">
+    <h2>Label sets</h2>
+    <p class="help">Each set lists the labels an agent can choose from, with a definition for each. The definitions are shown to the agents. Sets used by an output schema or a prompt cannot be removed or renamed.</p>
+    {% for c in model.classes %}{% set i = loop.index0 %}
+    <div class="struct-card">
+      <div class="struct-card-head">
+        <input type="text" name="class_name_{{ i }}" value="{{ c.name }}" class="card-title" {% if c.locked %}readonly{% endif %} aria-label="Label set name">
+        {% if c.locked %}<span class="lock" title="{{ c.reason }}">{{ c.reason }}</span>{% endif %}
+        <div class="spacer"></div>
+        {% if not c.locked %}<button type="submit" name="action" value="del_class:{{ c.name }}" class="ghost danger">Remove set</button>{% endif %}
+      </div>
+      <textarea name="class_desc_{{ i }}" rows="2" class="prose-input" placeholder="What this label set expresses">{{ c.description }}</textarea>
+      {% if c.first_label_means %}<p class="help">The first label means <strong>{{ c.first_label_means }}</strong>; keep it first.</p>{% endif %}
+      <div class="labels">
+        {% for l in c.labels %}{% set j = loop.index0 %}
+        <div class="struct-row">
+          <input type="text" name="class_{{ i }}_label_{{ j }}" value="{{ l.name }}" class="label-input" aria-label="Label">
+          <textarea name="class_{{ i }}_def_{{ j }}" rows="2" class="prose-input" aria-label="Definition of {{ l.name }}">{{ l.definition }}</textarea>
+          <button type="submit" name="action" value="del_label:{{ c.name }}:{{ l.name }}" class="ghost danger icon" title="Remove label">✕</button>
+        </div>
+        {% endfor %}
+      </div>
+      <button type="submit" name="action" value="add_label:{{ c.name }}" class="ghost">+ Add label</button>
+    </div>
+    {% endfor %}
+    <button type="submit" name="action" value="add_class" class="ghost">+ Add label set</button>
+  </section>
+
+  {# ------------------------------------------------ output schemas #}
+  <section class="struct-section">
+    <h2>What the agents record</h2>
+    <p class="help">The fields each agent fills in. You can add fields for your domain (they appear as extra information in the results); the fields the pipeline relies on are fixed. A field with its own labels ("one of … labels") takes them from definitions.yaml.</p>
+    {% for sc in model.schemas %}{% set i = loop.index0 %}
+    <div class="struct-card">
+      <div class="struct-card-head">
+        <span class="card-title">{{ sc.name }}</span>
+        {% if sc.extends %}<span class="lock" title="Also has the fields of {{ sc.extends }}">extends {{ sc.extends }}</span>{% endif %}
+        <input type="hidden" name="schema_name_{{ i }}" value="{{ sc.name }}">
+      </div>
+      <input type="text" name="schema_desc_{{ i }}" value="{{ sc.description }}" placeholder="Description">
+      <div class="field-head"><span>Field</span><span>Type</span><span>Optional</span><span>Description</span><span></span></div>
+      {% for f in sc.fields %}{% set j = loop.index0 %}
+      <div class="field-row {{ 'core' if f.core }}">
+        <div class="struct-key">
+          <input type="text" name="schema_{{ i }}_field_{{ j }}" value="{{ f.name }}" {% if f.core or f.inline %}readonly{% endif %} aria-label="Field name">
+          {% if f.core %}<span class="lock" title="Read by the pipeline">fixed</span>{% elif f.inline %}<span class="lock" title="Its labels are set in definitions.yaml">labels</span>{% endif %}
+        </div>
+        {% if f.core or f.inline %}
+          <span class="fixed-value">{{ f.type }}</span><input type="hidden" name="schema_{{ i }}_type_{{ j }}" value="{{ f.type }}">
+          <span class="fixed-value">{{ "yes" if f.optional else "no" }}</span>{% if f.optional %}<input type="hidden" name="schema_{{ i }}_opt_{{ j }}" value="1">{% endif %}
+        {% else %}
+          <select name="schema_{{ i }}_type_{{ j }}" aria-label="Type">
+            {% for t in model.types if t != sc.name and t != "list[" ~ sc.name ~ "]" %}<option value="{{ t }}" {% if t == f.type %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+          <label class="opt"><input type="checkbox" name="schema_{{ i }}_opt_{{ j }}" value="1" {% if f.optional %}checked{% endif %}> optional</label>
+        {% endif %}
+        <textarea name="schema_{{ i }}_desc_{{ j }}" rows="1" class="prose-input" aria-label="Description of {{ f.name }}">{{ f.description }}</textarea>
+        {% if not (f.core or f.inline) %}<button type="submit" name="action" value="del_field:{{ sc.name }}:{{ f.name }}" class="ghost danger icon" title="Remove field">✕</button>{% else %}<span></span>{% endif %}
+      </div>
+      {% endfor %}
+      <button type="submit" name="action" value="add_field:{{ sc.name }}" class="ghost">+ Add field</button>
+    </div>
+    {% endfor %}
+    <p class="help">Types: text (<code>str</code>), number (<code>int</code>, <code>float</code>), yes/no (<code>bool</code>), one label of a label set, another record, or a list of any of these (<code>list[…]</code>).</p>
+  </section>
+</form>

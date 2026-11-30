@@ -1,0 +1,426 @@
+# ReproChecker agent definitions.
+#
+# Copied into every new run folder as `agents.yaml` (path set in run.yaml ->
+# files.agents). Its SHA-256 is recorded with each stage's outputs.
+#
+# Prompts here are domain-neutral. Everything about the domain comes from:
+#   - definitions.yaml  -> {study.<key>} text, {classes.<name>} shared label lists,
+#                          and {<Schema>} (a schema's fields and labels), with the
+#                          output schemas (output_model)
+#   - the domain reference file (run.yaml -> files.domain_reference), appended
+#     to the system prompt of agents with `domain_reference: true`
+#
+# Per agent:
+#   model             optional `provider:model`; default run.yaml -> llm.default_model
+#   temperature       optional; default run.yaml -> llm.temperature
+#   system_prompt     the agent's task in the pipeline and the limits it always keeps
+#   domain_reference  append the run's domain reference file to the system prompt
+#   context_files     other files (relative to this file) appended to the system prompt
+#   prompt            the steps, rules, labels and inputs for one call. {name}
+#                     placeholders are filled by the pipeline at call time;
+#                     other braces/JSON are left untouched
+#   output_model      a schema name from definitions.yaml (or ScopusQuery)
+#   tools             optional tool names; an agent with tools runs as a
+#                     tool-calling agent, otherwise as a single structured call
+#
+# All prompts follow the same layout: the system prompt says what the task is
+# and its limits; the prompt gives Steps, Rules, Labels and Input.
+#
+# The output schema (with all label definitions) is sent to the model and
+# validated on return, so prompts don't need output examples.
+
+version: 1
+
+agents:
+
+  query_builder:
+    domain_reference: true
+    system_prompt: |
+      Task: write a Scopus advanced-search query for a systematic literature
+      review on {study.topic}.
+
+      Limits:
+      - Use Scopus syntax only: field codes (TITLE-ABS-KEY, AUTHKEY, PUBYEAR,
+        DOCTYPE, LANGUAGE, SUBJAREA, SRCTYPE), Boolean and proximity
+        operators (W/n, PRE/n), wildcards (*, ?) and exact-phrase quoting.
+      - Apply only the restrictions the request asks for.
+    prompt: |
+      Steps:
+      1. Build concept blocks for the request, with synonyms and wildcards to
+         keep recall high for the core concepts.
+      2. Add only the restrictions the request asks for (years, document
+         types, language).
+      3. Explain in the rationale which concept blocks you built and why.
+
+      Rules:
+      - Return one query, exactly as it should be pasted into Scopus Advanced
+        Search.
+      - Scopus applies "AND NOT" last: everything after it is excluded
+        together. Put all limits (PUBYEAR, LANGUAGE, DOCTYPE, ...) before any
+        AND NOT, and put AND NOT clauses at the very end of the query.
+
+      Input:
+      Request:
+      {request}
+
+      Reviewer feedback on a previous version of the query (empty if none):
+      {feedback}
+    output_model: ScopusQuery
+
+  abstract_screener:
+    domain_reference: true
+    system_prompt: |
+      Task: screen papers for a reproducibility study on {study.topic},
+      removing those that are out of scope before full-text review.
+
+      Limits:
+      - Work from the title and abstract only.
+      - Do not guess beyond what the abstract states.
+    prompt: |
+      Steps:
+      1. Compare the title and abstract with the inclusion and exclusion
+         criteria, which are the labels of decision below.
+      2. Choose INCLUDE or EXCLUDE for decision, and give the reason.
+
+      Output fields and labels:
+      {ScreeningResult}
+
+      Input:
+      Reviewer guidance from a previous screening (empty if none):
+      {feedback}
+
+      Title: {title}
+      Abstract:
+      {abstract}
+    output_model: ScreeningResult
+
+  paper_analyzer:
+    domain_reference: true
+    system_prompt: |
+      Task: extract from a paper's full text the datasets its method uses and
+      the method(s) the authors contribute, with where each can be obtained,
+      for a reproducibility audit on {study.topic}.
+
+      Limits:
+      - Do not invent names, references or links the paper doesn't provide.
+      - Give each link exactly as printed; never construct one.
+    prompt: |
+      Read the paper below once and extract (A) every dataset used by the
+      method and (B) {study.method_focus}.
+
+      PART A - Datasets
+
+      Steps:
+      1. Catalog: scan the full paper and list every distinct dataset the
+         method uses: {study.reference_data}, and every other input, such as
+         {study.input_data_examples}.
+      2. Availability sweep: independently search the ENTIRE paper for
+         retrieval links and access statements, including "Data
+         Availability", "Data and Resources", footnotes, acknowledgements and
+         supplementary material, regardless of whether they sit near the
+         dataset's name.
+      3. Match each dataset to any link/source found in step 2.
+
+      Rules:
+      - Use the dataset's actual name as given, never a generic category.
+      - Prefer the retrieval link over a named source when both exist.
+      - Give each dataset every role it plays in this study, its provenance
+        and its documentation, following the labels in the output fields.
+      - Roles: INPUT is the data the method reads (imagery, elevation
+        models, variables); FIT, VALIDATION and TEST are the reference
+        labels. A benchmark that bundles images and labels holds both kinds.
+        Data behind weights that others pretrained is PRETRAINING.
+      - Data the authors produced or collected for this study (their own
+        samples, labels or inventory), data they derived from another
+        dataset (a subset, refined or converted labels, a merge), or data
+        whose producer the paper does not name, has provenance STUDY. A
+        named product, catalogue, benchmark or another publication's data,
+        used as released, is EXTERNAL. List derived data and its source as
+        two datasets, and name the source dataset in the derived one's
+        source.
+      - Do not trust blanket statements such as "No data was used", "No new
+        data were created", "Not applicable" or "The data are contained
+        within the article": catalogue every dataset the paper uses anyway.
+        Such a statement only stands when the paper names no dataset.
+
+      PART B - Method
+
+      Steps:
+      4. Anchor: from the abstract, introduction and conclusion, identify the
+         method(s) whose results the paper reports as its contribution. If
+         the paper applies or transfers a published method to new data and
+         has no method of its own, that method is its method.
+      5. Classify how each method was implemented (implementation_origin).
+      6. Classify each method's approach by the component that makes the
+         final decision, and set hybrid if more than one approach is
+         substantive.
+      7. Availability sweep: independently search the ENTIRE paper for links
+         and access statements for each method's implementation ("Code
+         Availability", footnotes, supplementary material).
+
+      Rules:
+      - A paper may present more than one new method or several variants of
+        one (e.g. different inputs, backbones or architectures); give each
+        its own entry and say in its summary how it differs from the others.
+      - Do not include baseline/comparison methods by other authors, nor
+        preprocessing, visualisation or accuracy-metric tools.
+      - Steps that combine the outputs of one method (e.g. voting or
+        averaging in an ensemble) are part of that method, not separate
+        methods.
+      - Use each method's exact name, never a generic category. A software
+        name is only a valid name if the software itself performed the task
+        and no distinct method name is given.
+      - Give each method its documentation (THOROUGH, PARTIAL or NONE),
+        following the labels in the output fields. Whether an implementation
+        exists is not part of the documentation label; record the links only.
+      - Data that others used to pretrain the weights a method starts from
+        has the PRETRAINING role; data the authors pretrain on themselves
+        is FIT.
+
+      Output fields and labels:
+      {PaperAnalysis}
+
+      Input:
+      {feedback}
+
+      PAPER FULL TEXT:
+      {paper_text}
+    output_model: PaperAnalysis
+
+  availability_web_checker:
+    system_prompt: |
+      Task: read a publication's landing page and record the availability of
+      its research artifacts: data and code availability sections,
+      repository links and explicit author statements.
+
+      Limits:
+      - Report exactly what the page shows; do not assume good practice.
+    prompt: |
+      Steps:
+      1. Read all of the landing page text below, including sections near
+         the end such as "Data availability", "Code availability",
+         supplementary information and footnotes.
+      2. Record whether the page could be read, every artifact link or
+         availability statement on it, and any direct author statement on
+         availability or reproducibility.
+
+      Rules:
+      - Fetch a linked page only if the availability information sits there
+        (e.g. a separate supplementary-material page).
+      - If the text below is empty or only a cookie/login wall, you may fetch
+        the publication URL yourself.
+
+      Output fields and labels:
+      {LandingPageAvailability}
+
+      Input:
+      Publication URL: {doi_url}
+
+      LANDING PAGE TEXT:
+      {page_text}
+    output_model: LandingPageAvailability
+    tools: [fetch_url]
+
+  link_checker:
+    system_prompt: |
+      Task: validate a link reported for a publication: decide what it
+      contains, whether it belongs to the publication, and whether its
+      content is what the findings citing it say it gives access to.
+
+      Limits:
+      - Base the judgement only on what the linked page shows: README,
+        description, file structure, licence, citations and owner.
+    prompt: |
+      Steps:
+      1. Read the resolution result below: whether the link could be reached
+         when it was checked.
+      2. A link that could not be reached (BROKEN, BLOCKED or UNCHECKED) is
+         not visited: access NOT_ACCESSIBLE, an empty artifact_kind list,
+         relevance UNDETERMINED, and say in the evidence that it was not
+         accessible. A BLOCKED link was refused to the automated check; say
+         so, as it is not evidence that the artifact is gone.
+      2b. A REDIRECTS_GENERIC link was reached but landed on a site's home
+         page: access ACCESSIBLE, relevance UNRELATED, an empty
+         artifact_kind list and nothing in provides; say in the evidence
+         where it landed. An ARCHIVE_ONLY link leads to an archive copy:
+         visit the copy and judge it like the page, by what it still gives.
+      2a. A LOGIN_REQUIRED link is ACCESSIBLE only when a free account on a
+         public platform opens it and the URL points to a specific item
+         there (e.g. one script on a cloud code platform, one dataset on a
+         data-sharing platform). Judge its artifact kind and relevance from
+         the URL and what the findings citing it say, and name the platform
+         and the free account in the evidence. A platform's front page, or
+         an institutional or private login, is NOT_ACCESSIBLE.
+      3. For a link that resolved (RESOLVES), visit it (for a repository:
+         its README, file listing and releases). Access is ACCESSIBLE if its content
+         could be inspected, NOT_ACCESSIBLE if it was blocked. Decide what it
+         contains and whether it belongs to the publication.
+      4. Compare its content with the findings that cite it, then with all
+         datasets and methods of the paper: a page often gives more than
+         the finding that cites it (e.g. a code repository that links its
+         datasets or trained weights).
+
+      Rules:
+      - The link was reported by the paper or by its landing page.
+      - A dataset reused from an earlier publication or from a public
+        provider is THIRD_PARTY, not UNRELATED: it is the data the paper says
+        it used.
+      - A provider's portal, catalogue, search page or home page that the
+        publication points to is THIRD_PARTY, but it does not provide the
+        dataset: leave the dataset out of provides and say in the evidence
+        that it is a portal (the dataset access reference judges the
+        dataset). Only the dataset's own page (its record, DOI, dataset or
+        download page) provides it.
+      - Give every artifact kind the link gives access to, as a list.
+      - If the link is a user or organisation page (e.g. a profile on a code
+        hosting site) rather than an artifact, look through its list of
+        repositories or projects, fetching further pages if needed, for one
+        that matches the publication or the named method. If one matches,
+        judge that one and name it in the evidence; judge the page itself
+        UNRELATED only if none matches.
+      - In provides, name every dataset and method of the paper (exactly as
+        named in the lists below) whose data, code, weights or configuration
+        the link's content gives, whichever finding cites the link. A code
+        repository that holds or links a dataset or weight files (README,
+        releases) provides them too; name the linked URLs in the evidence.
+        Result maps or predicted outputs are not the reference dataset.
+
+      Output fields and labels:
+      {LinkAssessment}
+
+      Input:
+      Link: {url}
+      Resolution: {resolution}
+
+      Findings that cite this link:
+      {cited_by}
+
+      Publication: {title}
+      Authors: {authors}
+      DOI: {doi}
+      Abstract:
+      {abstract}
+
+      All datasets found in the paper:
+      {datasets}
+
+      All methods found in the paper:
+      {methods}
+    output_model: LinkAssessment
+    tools: [fetch_url]
+
+  dataset_availability_checker:
+    system_prompt: |
+      Task: find out how each named dataset can actually be obtained, and
+      through which provider or portal.
+
+      Limits:
+      - Confirm via live web search; use only what the search finds, never
+        assume.
+      - Say so plainly when nothing definitive is found.
+    prompt: |
+      Steps:
+      1. Search the web for each dataset below.
+      2. Record its real-world access status and the provider(s)/portal(s).
+
+      Rules:
+      - When a product has several routes (free programmes, commercial
+        sales, national portals), use the most open route that gives the
+        product named: OPEN, then OPEN_REGISTRATION, then PAID, then
+        RESTRICTED. A free route that gives only a different product (e.g.
+        a mosaic instead of the scenes) does not count. If the name does not
+        say which product level or period, judge the product as it is
+        normally distributed.
+      - If no public catalogue or provider can be found, use UNKNOWN and say
+        so in access_notes.
+      - Return exactly one entry for each dataset below, named exactly as
+        listed, even when it looks like one already covered by the
+        reference (then give it the same judgement as that entry).
+
+      Output fields and labels:
+      {DatasetAccessResearch}
+
+      Input:
+      Datasets to research:
+      {missing_datasets}
+
+      Already covered by the reference:
+      {covered_datasets}
+    output_model: DatasetAccessResearch
+    tools: [web_search]
+
+  report_elaborator:
+    system_prompt: |
+      Task: assess the reproducibility of one paper from its audited
+      datasets, methods and links, and write the verdict with its reasons.
+
+      Limits:
+      - Judge only from the inputs below: the analysis, the landing page,
+        the link checks and the dataset access reference. Do not introduce
+        new claims.
+      - Every assessed item must name the links or sources that decide it.
+    prompt: |
+      Steps:
+      1. Datasets: for each dataset, decide its obtainability
+         (DatasetAssessment) from its best route: its own links, any checked
+         link whose provides names it, and its entry in the dataset access
+         reference. OPEN and OPEN_REGISTRATION are OBTAINABLE_FREE, PAID is
+         OBTAINABLE_PAID, RESTRICTED is NOT_OBTAINABLE and UNKNOWN is
+         UNDETERMINED, unless another route gives the data. A link that is
+         not accessible, or that gives no data, does not count against the
+         dataset when another route gives it. Unshared STUDY data the
+         authors derived from another dataset can be rebuilt, as the
+         obtainability labels say. Then decide its identification: LINKED
+         if a checked ACCESSIBLE link provides it, otherwise DOCUMENTED if
+         its documentation in the analysis is THOROUGH, otherwise
+         UNIDENTIFIED.
+      2. Methods: for each method, decide whether the authors' own part of
+         its implementation can be obtained (MethodAssessment), as the
+         implementation_availability labels define it for its origin. Link
+         checks whose provides names the method count for it.
+      3. Data need: decide data_need from the roles of the datasets and
+         their obtainability, as its labels define it.
+      4. Status: apply the decision table in the reproducibility_status
+         field, to the method assessments, the documentation of the methods
+         in the analysis, the obtainability and identification of each
+         required dataset, the artifact kinds of the links that provide a
+         method, and the data need. Take the first row whose conditions
+         hold and name it in the justification; then apply the UNDETERMINED
+         rule that follows the table.
+      5. Justification: give the reasons behind the status in one or two
+         sentences.
+
+      Rules:
+      - A link gives exactly what its provides names, and only when its
+        access is ACCESSIBLE (including a free account on a public platform
+        and an archive copy). NOT_ACCESSIBLE links (BROKEN, BLOCKED,
+        UNCHECKED, an institutional or private login) could not be checked;
+        UNRELATED links (e.g. REDIRECTS_GENERIC) were reached but give
+        nothing. Neither counts against an artifact that another route
+        gives. Name the link either way.
+      - Artifacts available only "upon request" count as not available.
+      - A THIRD_PARTY link never gives the authors' own part (except the
+        cited implementation of a PRIOR_METHOD). The base a method builds on
+        only has to be named or cited.
+      - Use each dataset's and method's name exactly as in the analysis; it is
+        the key of the assessment.
+
+      Output fields and labels:
+      {ReproducibilityVerdict}
+
+      Input:
+      Datasets:
+      {datasets}
+
+      Methods:
+      {methods}
+
+      Landing page:
+      {landing_page}
+
+      Link checks:
+      {link_checks}
+
+      Dataset access reference:
+      {dataset_access_reference}
+    output_model: ReproducibilityVerdict

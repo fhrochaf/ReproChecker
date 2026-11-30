@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Config · {{ name }}{% endblock %}
+{% macro field(f) %}
+  {% if f.kind == "group" %}
+    <fieldset><legend>{{ f.label }}</legend>
+      {% if f.help %}<div class="help">{{ f.help }}</div>{% endif %}
+      <div class="fields">{% for c in f.children %}<div>{{ field(c) }}</div>{% endfor %}</div>
+    </fieldset>
+  {% elif f.kind == "checkbox" %}
+    <div class="check"><input type="checkbox" id="{{ f.key }}" name="{{ f.key }}" {% if f.value %}checked{% endif %}>
+      <label for="{{ f.key }}" style="margin:0">{{ f.label }}</label></div>
+    {% if f.help %}<div class="help">{{ f.help }}</div>{% endif %}
+  {% else %}
+    <label for="{{ f.key }}">{{ f.label }}</label>
+    {% if f.kind == "select" %}
+      <select id="{{ f.key }}" name="{{ f.key }}">
+        {% if f.optional %}<option value="" {% if f.value is none %}selected{% endif %}>(none)</option>{% endif %}
+        {% for o in f.options %}<option value="{{ o }}" {% if o == f.value %}selected{% endif %}>{{ o }}</option>{% endfor %}
+      </select>
+    {% elif f.kind == "list" %}
+      <textarea id="{{ f.key }}" name="{{ f.key }}" rows="4" spellcheck="false">{{ f.value }}</textarea>
+      <div class="help">One per line.</div>
+    {% elif f.kind == "number" %}
+      <input type="number" id="{{ f.key }}" name="{{ f.key }}" step="{{ f.step }}"
+        value="{{ '' if f.value is none else f.value }}" {% if f.optional %}placeholder="(none)"{% endif %}>
+    {% else %}
+      <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" {% if f.optional %}placeholder="(none)"{% endif %}>
+    {% endif %}
+    {% if f.help %}<div class="help">{{ f.help }}</div>{% endif %}
+  {% endif %}
+{% endmacro %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="tool-body">
+<p class="muted">Saved to the run's <code>run.yaml</code>. Settings apply to the stages that run after saving.</p>
+{% if message %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+<form method="post" action="/runs/{{ name }}/config" class="panel">
+  <div class="fields">{% for f in fields if f.kind != "group" %}<div>{{ field(f) }}</div>{% endfor %}</div>
+  {% for f in fields if f.kind == "group" %}{{ field(f) }}{% endfor %}
+  <div class="row" style="margin-top:12px"><button class="primary" type="submit">Save</button></div>
+</form>
+</div>
+{% endblock %}

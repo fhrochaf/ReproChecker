@@ -1,0 +1,95 @@
+{% set export_done = run.pipeline | selectattr("key", "equalto", "export") | selectattr("state", "equalto", "done") | list | length > 0 %}
+<div id="live" data-state="{{ run.state_key }}" data-stage-label="{{ run.state_stage_label }}"
+     hx-get="/runs/{{ name }}/status" hx-trigger="every {{ '2s' if run.active else '6s' }}" hx-swap="morph">
+
+  <div class="panel" style="padding:18px 18px 10px">
+    <div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <div class="row">
+        <span class="chip {{ run.state_class }}">{{ run.state_label }}</span>
+        {% if run.cancel_requested and run.active %}<span class="muted small">stopping after the current step…</span>{% endif %}
+      </div>
+      <div class="row">
+        {% if run.active %}
+          <form method="post" action="/runs/{{ name }}/cancel"><button class="ghost danger" type="submit">Cancel</button></form>
+        {% elif not run.pending_gate and not run.finished %}
+          <form method="post" action="/runs/{{ name }}/advance"><button id="do-continue" class="primary" type="submit">
+            {{ "Start" if run.status == "created" else "Continue" }}</button></form>
+        {% endif %}
+      </div>
+    </div>
+
+    <nav class="metro" aria-label="Pipeline stages" style="--n: {{ run.pipeline | length }}">
+      {% for p in run.pipeline %}
+        <a class="stop {{ p.state }}" href="#stage-{{ p.key }}" title="{{ p.label }}: {{ p.state_label }}">
+          <span class="dot"></span>
+          {% if not loop.last %}<span class="link" style="--fill: {{ p.track_fill }}%"><span class="fill" style="width: {{ p.track_fill }}%"></span>
+            <span class="gate {{ p.gate_class }}" title="{{ 'Review gate' if p.gate == 'review' else 'Automatic' }} after {{ p.label }}"></span></span>{% endif %}
+          <span class="label">{{ p.label }}</span>
+          <span class="sub">{{ p.sub }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+  </div>
+
+  {% if run.error %}
+    <div class="msg bad">{{ run.error }}</div>
+    {% if run.log %}<details><summary>Worker log</summary><pre>{{ run.log }}</pre></details>{% endif %}
+  {% endif %}
+
+  <div class="grid-2 section">
+    <section>
+      <div class="head" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:14px">
+        <h2 style="margin:0">Corpus</h2></div>
+      <div class="funnel">
+        {% for ph in run.funnel %}
+        <div class="phase">
+          <div class="ph">{{ ph.phase }}</div>
+          <div class="box {{ 'pending' if ph.main.n is none }}">
+            <div class="n">{% if ph.main.n is none %}—{% else %}<span data-count="{{ ph.main.n }}" data-key="main-{{ loop.index }}">{{ "{:,}".format(ph.main.n) }}</span>{% endif %}</div>
+            <div class="t">{{ ph.main.label }}{% if ph.main.note %} · {{ ph.main.note }}{% endif %}</div>
+            {% if ph.classes %}
+            <div class="classes">
+              {% for c in ph.classes %}
+              <div class="cls"><span class="sw" style="background: var(--class-{{ loop.index }})"></span>
+                <span>{{ c.label }}</span><span class="muted">{% if c.n is none %}—{% else %}<span data-count="{{ c.n }}" data-key="class-{{ loop.index }}">{{ c.n }}</span>{% endif %}</span>
+                <div class="bar"><div style="width: {{ c.pct }}%; background: var(--class-{{ loop.index }})"></div></div></div>
+              {% endfor %}
+            </div>
+            {% endif %}
+            {% if ph.classes and export_done %}
+            <a class="report-link" href="/runs/{{ name }}/reports">Open the reports <span aria-hidden="true">→</span></a>
+            {% endif %}
+          </div>
+          {% if ph.side %}
+          <div class="box side {{ 'pending' if ph.side.n is none }}">
+            <div class="n" style="font-size:20px">{% if ph.side.n is none %}—{% else %}<span data-count="{{ ph.side.n }}" data-key="side-{{ loop.index }}">{{ "{:,}".format(ph.side.n) }}</span>{% endif %}</div>
+            <div class="t">{{ ph.side.label }}</div>
+          </div>
+          {% else %}<div></div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section>
+      <div class="head" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:6px">
+        <h2 style="margin:0">Stages</h2><span class="muted small">{{ run.done_count }} of {{ run.pipeline | length }} done</span></div>
+      <ol class="timeline">
+        {% for p in run.pipeline %}
+        <li id="stage-{{ p.key }}" class="{{ p.state }}">
+          <span class="tick"></span>
+          <div>
+            <div class="name">{{ p.label }}</div>
+            {% if p.progress %}
+              <div class="small"><span data-count="{{ p.progress.done }}" data-key="progress-{{ p.key }}">{{ p.progress.done }}</span>{% if p.progress.total %} of {{ "{:,}".format(p.progress.total) }}{% endif %} {{ p.progress.unit }}{% if p.progress.failed %}, {{ p.progress.failed }} failed{% endif %}</div>
+              {% if p.progress.total %}<div class="progress"><div style="width: {{ p.progress.pct }}%"></div></div>{% endif %}
+            {% elif p.summary %}<div class="small muted">{{ p.summary }}</div>{% endif %}
+            {% if p.outputs %}<div class="small">{% for o in p.outputs %}<a href="/runs/{{ name }}/file?path={{ o | urlencode }}">{{ o | file_label }}</a>{{ " · " if not loop.last }}{% endfor %}</div>{% endif %}
+          </div>
+          <div class="small muted" style="text-align:right">{{ p.state_label }}{% if p.finished_at %}<div>{{ p.finished_at.replace("T", " ")[5:16] }}</div>{% endif %}</div>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+</div>

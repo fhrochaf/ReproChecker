@@ -1,0 +1,15 @@
+{# The run's title block and tabs, shared by the run page and its tool pages. #}
+<header class="run-head">
+  <div class="eyebrow">Run</div>
+  <h1 class="display">{{ name }}</h1>
+  {% if tab == "overview" and request_text is defined %}
+    <p class="lede">{{ "Run started from a Scopus query." if query_only else request_text }}</p>
+  {% endif %}
+</header>
+<nav class="tabs">
+  <a href="/runs/{{ name }}" class="{{ 'on' if tab == 'overview' }}">Overview</a>
+  <a href="/runs/{{ name }}/study/definitions" class="{{ 'on' if tab == 'study' }}">Study files</a>
+  <a href="/runs/{{ name }}/config" class="{{ 'on' if tab == 'config' }}">Config</a>
+  <a href="/runs/{{ name }}/reports" class="{{ 'on' if tab == 'reports' }}">Reports</a>
+  <a href="/runs/{{ name }}/usage" class="{{ 'on' if tab == 'usage' }}">Usage &amp; trace</a>
+</nav>

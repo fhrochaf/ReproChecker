@@ -1,33 +1,39 @@
 [project]
-name = "flow_reproassesslsm_st1"
-version = "0.1.0"
-description = "Flow_ReproAssessLSM_st1 using crewAI"
-authors = [{ name = "Flavio Fonseca", email = "fhrochaf@gmail.com" }]
+name = "reprochecker"
+version = "0.2.0.dev0"
+description = "Agentic pipeline that assesses whether research methods can potentially be reproduced from their shared code and data"
 requires-python = ">=3.10,<3.14"
 dependencies = [
-    "chromadb>=1.1.1",
-    "crewai[anthropic,google-genai,tools]>=1.15.4,<2.0.0",
-    "ipykernel>=7.3.0",
-    "load-dotenv>=0.1.0",
+    "fastapi>=0.162.5",
+    "filelock>=4.1.0",
+    "httpx>=0.28.1",
+    "jinja2>=3.1.6",
+    "langchain>=1.4.10",
+    "langchain-openai>=1.7.4",
+    "langgraph>=1.2.24",
+    "langgraph-checkpoint-sqlite>=3.1.3",
+    "markdown>=3.10.3",
     "matplotlib>=3.10.9",
-    "ollama>=0.6.2",
     "pandas>=2.3.3",
     "pdfplumber>=0.11.10",
     "pypdf>=6.14.2",
+    "python-dotenv>=1.2.2",
+    "python-multipart>=0.0.32",
+    "pyyaml>=6.0.3",
     "rapidfuzz>=3.10.0",
     "scikit-learn>=1.7.2",
     "seaborn>=0.13.2",
     "tavily-python>=0.8.0",
+    "typer>=0.27.0",
+    "uvicorn>=0.54.0",
 ]
 
 [project.scripts]
-kickoff = "flow_reproassesslsm_st1.main:kickoff"
-run_crew = "flow_reproassesslsm_st1.main:kickoff"
-plot = "flow_reproassesslsm_st1.main:plot"
-run_with_trigger = "flow_reproassesslsm_st1.main:run_with_trigger"
+reprochecker = "reprochecker.cli:app"
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.3.0",
     "playwright>=1.65.2",
     "pytest>=8.0.0",
 ]
@@ -40,15 +46,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/flow_reproassesslsm_st1"]
-
-[tool.crewai]
-type = "flow"
+packages = ["src/reprochecker"]
 
 [tool.uv]
-# Project lives inside OneDrive; hardlinks from the uv cache get
-# corrupted/dropped by OneDrive sync, silently breaking installed
-# packages (e.g. missing __init__.py files). Copy instead.
+# Copy instead of hardlinking from the uv cache: hardlinks break inside
+# cloud-synced folders, silently dropping files.
 link-mode = "copy"
 
 [tool.pytest.ini_options]

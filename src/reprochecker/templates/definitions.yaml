@@ -1,0 +1,543 @@
+# ReproChecker definitions: what the pipeline looks for and how it labels it.
+#
+# Copied into every new run folder as `definitions.yaml` (path set in run.yaml
+# -> files.definitions). Edit the run's copy to adapt ReproChecker to another
+# domain or type of paper. This template is set up for remote-sensing-based
+# landslide mapping.
+#
+# Sections
+#   study    free-form text snippets, used in agents.yaml as {study.<key>}
+#   classes  every label set, in the order the pipeline uses them. A field
+#            names its class as its type; agents.yaml can show a class with
+#            {classes.<name>}.
+#   schemas  the structured outputs the agents return, built into Pydantic
+#            models when a run loads. Agents refer to a schema by name:
+#            `output_model: <Schema>`, and their prompts show it with
+#            `{<Schema>}`, which expands to its fields, the schemas they
+#            contain, and each class's description and labels. Fields can be
+#            added or removed freely, except the core fields the pipeline code
+#            relies on (checked on load).
+#
+# Conventions
+#   - A field typed by a class has no description of its own: a field
+#     description would replace the class description in the prompt.
+#   - A rule is written once, in the class it belongs to. A class may name
+#     another class's labels only as values to compare (e.g. "documented
+#     THOROUGH"); an agent sees the definitions of the classes in its own
+#     output schema, and the other labels only as values in its input.
+#   - `# Used in:` comments say where a class decides something; they are not
+#     shown to the agents.
+#
+# Field types: str, int, float, bool, <class name>, <schema name>, list[<type>].
+# `optional: true` makes a field nullable (default null).
+
+version: 1
+
+study:
+  topic: remote-sensing-based landslide mapping
+  method_focus: >-
+    the automated or semi-automated landslide mapping/detection method(s),
+    including variants, whose results the paper reports as its contribution
+    (its own methods, or the published method it applies or transfers to
+    new data when it has none of its own)
+  reference_data: >-
+    the landslide inventory: the ground-truth data used to train, validate or
+    test the mapping, either reused from another publication or created by
+    the authors
+  input_data_examples: >-
+    optical imagery (e.g. Sentinel-2, UAV, aerial), radar imagery (e.g.
+    Sentinel-1, other SAR), elevation models (DEM, SRTM, LiDAR),
+    physically-based or environmental variables, and other pre-processed
+    products
+
+classes:
+
+  # ---- Stage 1: screening (abstract screener) ----
+
+  # Used in: ScreeningResult.decision; only INCLUDE papers continue.
+  screening_decision:
+    description: >-
+      Whether the paper is in scope for the reproducibility assessment, judged from its title and abstract by its
+      main contribution, not by every topic it mentions. When unsure between INCLUDE and an exclusion, choose
+      INCLUDE.
+    labels:
+      INCLUDE: >-
+        The main contribution is an automated or semi-automated method that detects, maps, delineates, segments or
+        classifies landslides that have occurred (their presence, location or extent) from remote-sensing data:
+        optical, multispectral or hyperspectral imagery, UAV or aerial images, SAR amplitude, coherence or
+        polarimetry, DEMs or LiDAR. This covers new methods, adapted or improved methods, studies that apply or
+        transfer such a method to new data and evaluate it, and a benchmark dataset released together with
+        detection models. Change detection between pre- and post-event images counts. A study that compares
+        methods counts only when one of the compared methods is the authors' own. When a paper both maps
+        landslides and analyses them further, it counts if the mapping method is presented as a contribution or
+        evaluated (e.g. accuracy against reference data), not only used; this also holds for a study of a single
+        site or landslide. The abstract does not need to name its datasets or report numbers.
+      EXCLUDE: >-
+        The main contribution falls under one of the exclusion criteria (1)-(4).
+
+        (1) Susceptibility, hazard, risk, probability or prediction of where or when landslides may occur,
+        including nowcasting and early identification of potential (not yet failed) landslides from conditioning
+        factors or precursors. A detector or classifier that finds landslides in images is a mapping method even
+        when the paper calls its targets "potential" landslides or its output a "prediction".
+
+        (2) Characterisation of landslides: morphology, geomorphology, type, volume, runout, kinematics, spatial
+        distribution, controlling factors, triggers, dating (including estimating when known landslides occurred
+        from image time series), precursors, failure mechanisms, and single-site case studies of one named
+        landslide; segmentation of the elements or features of known landslides; and papers whose aim is another
+        analysis (e.g. building or road damage, runout, deforestation or ecological impact, environmental or
+        controlling factors, causes, hazard) and use landslide mapping as an input to it.
+
+        (3) Deformation: identification of active, slow-moving or potential landslides from ground displacement
+        or velocity (InSAR, SBAS, PS, DInSAR, offset tracking, GNSS) by processing, inspecting or thresholding the
+        measurements; deformation monitoring or mapping; crack or flow surface detection. A trained detector or
+        classifier that maps landslides from InSAR-derived products (phase, phase gradient, coherence) is a
+        mapping method and is not excluded here.
+
+        (4) Other: purely manual or visual-interpretation mapping (a manually mapped inventory used only as
+        reference for evaluating automated methods does not count as manual mapping); inventories without an
+        automated method; reviews; comparisons of existing methods, networks, classifiers, sensors or inputs in
+        which none of the compared methods is the authors' own (a study that proposes a method or workflow and
+        compares it with others is not excluded here); methods not based mainly on remote-sensing data (e.g.
+        seismic or in-situ sensor networks); papers where landslides are not the target (e.g. general land-surface
+        anomalies, slope or infrastructure defects, land-cover or damage mapping in which landslides are a minor
+        class). Methods or tools that map several hazards, with landslides as one of the main targets, are not
+        excluded here.
+
+  # ---- Stage 2: paper analysis (paper analyzer, from the full text) ----
+
+  # Used in: data_need (which datasets are required, which are TEST or INPUT) and decision table row 4.
+  dataset_role:
+    description: >-
+      Every role a dataset plays in this study, one entry per role. INPUT is data the method reads; FIT,
+      VALIDATION and TEST are reference labels. A dataset can hold several roles (a benchmark that bundles images
+      and labels is INPUT, FIT and TEST; an imagery product is INPUT only; an inventory is FIT and/or TEST).
+      UNSURE is used only as the sole role.
+    labels:
+      INPUT: >-
+        Data the method reads, in training or in application: imagery, elevation models, derived products or
+        environmental variables. Includes imagery used without labels (self-supervised or pseudo-label training by
+        the authors).
+      FIT: >-
+        Reference labels used to set the method's parameters: the training labels of a MACHINE_LEARNING or
+        DEEP_LEARNING method (including labels the authors pretrain their own model on), or the labels used to
+        calibrate the thresholds or rule constants of a RULE_BASED method.
+      VALIDATION: Reference labels used to choose between models, epochs, thresholds or settings, not to report the final accuracy.
+      TEST: Reference labels against which the accuracy the paper reports for its method is computed.
+      PRETRAINING: >-
+        Data that others used to pretrain the weights the method starts from (e.g. a large image collection behind
+        a public pretrained encoder). Those weights are part of the base the method builds on.
+      UNSURE: The paper names the dataset as used, but does not say what role it plays.
+
+  # Used in: which datasets the dataset researcher looks up (EXTERNAL); the rebuild route of obtainability (STUDY).
+  dataset_provenance:
+    description: >-
+      Who produced a dataset. STUDY data can only be found through the paper's own links; EXTERNAL data is also
+      looked up by name.
+    labels:
+      STUDY: >-
+        Produced or collected by the authors for this study, whether or not they share it: their own inventory,
+        training or validation samples, labels, annotations, field data, and data they derived from another
+        dataset (a subset, refined or converted labels, a merge of datasets). Also data whose producer the paper
+        does not name and that is not a named product.
+      EXTERNAL: >-
+        Published or provided by someone else under its own name, used as released, so it can be looked up: a
+        sensor product or catalogue (e.g. a satellite mission, an elevation model), a public benchmark, or an
+        inventory released by another publication or organisation.
+
+  # Used in: identification (DOCUMENTED) and the rebuild route of obtainability; only THOROUGH decides.
+  dataset_documentation:
+    description: >-
+      How well the paper documents a dataset, so that a reader can obtain or rebuild the same records. For data
+      the method reads (INPUT): the product or sensor and its level, the dates or scene identifiers, the extent,
+      and the preprocessing. For reference labels (FIT, VALIDATION, TEST): also how the labels were made and how
+      they were split. For data the authors derived from another dataset: also the procedure (selection,
+      conversion, refinement) that turns the source into the data used; a standard mechanical conversion (masks
+      to boxes or polygons, rasterising, reprojection or resampling, tiling into patches of a stated size) only
+      needs to be named. Derived data whose labels were drawn, selected or refined by hand cannot be rebuilt, so
+      it is never THOROUGH.
+    labels:
+      THOROUGH: Everything that applies to the dataset is stated, so a reader can obtain or rebuild the same records.
+      PARTIAL: Some of it is stated, but not enough to obtain or rebuild the same records.
+      NONE: The dataset is named without these details.
+
+  # Used in: implementation_availability (what the authors' own part is).
+  implementation_origin:
+    description: How the paper's method was implemented.
+    labels:
+      NEW_CODE: The authors wrote the implementation themselves.
+      ADAPTED_CODE: >-
+        The authors modified or extended existing code (e.g. a public network architecture or detection
+        framework), including starting from its published pretrained weights.
+      EXISTING_TOOL: >-
+        The method was run inside existing software without new code (e.g. eCognition, ArcGIS, SNAP, built-in
+        algorithms of a platform).
+      PRIOR_METHOD: The method is applied as published in an earlier publication, which is cited.
+
+  # Used in: method_documentation (what must be stated) and decision table row 4 (RULE_BASED, not hybrid).
+  method_approach:
+    description: >-
+      The family of the component that makes the final landslide / non-landslide decision. It sets what the
+      method's documentation must state and what its FIT data is.
+    labels:
+      RULE_BASED: Thresholds, decision rules, object-based rule sets or change-detection indices set by the authors.
+      MACHINE_LEARNING: Classical machine learning or statistical classifiers (e.g. random forest, SVM, logistic regression).
+      DEEP_LEARNING: Neural networks trained for the task (e.g. CNNs, U-Net, transformers, detection networks).
+
+  # Used in: decision table row 4; only THOROUGH decides.
+  method_documentation:
+    description: >-
+      How well the paper lets a reader rebuild the method's workflow from the paper alone. The elements are:
+      (a) the steps in order, with their inputs and outputs;
+      (b) the decision component with its values: for RULE_BASED, every threshold, rule constant and parameter
+      (e.g. a segmentation scale), including those calibrated on data; for MACHINE_LEARNING, the features, the
+      classifier and its hyperparameters; for DEEP_LEARNING, the architecture (or the base and the changes made
+      to it) and the loss;
+      (c) the data and its preprocessing;
+      (d) for MACHINE_LEARNING and DEEP_LEARNING, the training and evaluation protocol: how the training samples
+      were drawn and split, and for DEEP_LEARNING also the optimiser, learning rate, epochs or stopping rule,
+      batch and input size, and augmentation;
+      (e) the components specific to this method.
+      A hybrid method needs these for each of its parts. Pseudocode or a numbered algorithm is one way to state
+      (a) and (b); the values must still be given. Whether an implementation is shared does not count here.
+    labels:
+      THOROUGH: Every element that applies is stated with its values; one value left out or given only as a range makes it PARTIAL.
+      PARTIAL: The steps (a) and the decision component (b) are described, but some values or other elements are missing.
+      NONE: The method is named or outlined, but its steps or its decision component are not described.
+
+  # ---- Stage 3: link checks (landing page checker, pipeline resolver, link checker) ----
+
+  # Used in: obtainability (DATA), implementation_availability (CODE, MODEL_WEIGHTS, CONFIGURATION), decision table row 3.
+  artifact_kind:
+    description: What a link gives access to. A link can give several kinds (e.g. a repository holding code and data); give every kind.
+    labels:
+      CODE: Source code or scripts implementing (part of) the method.
+      MODEL_WEIGHTS: Trained model weights, checkpoints or trained model files.
+      CONFIGURATION: Rule sets, processing models, project files or parameter files for a tool.
+      DATA: Datasets, sample tiles, inventories or mapped outputs. Result maps are data, but not the reference labels of a dataset.
+      DOCUMENTATION: Documentation only, no usable artifact.
+      OTHER: Anything else.
+
+  # Set by the pipeline, not chosen by a model. Used in: accessibility.
+  resolution_status:
+    description: The result of resolving a link when it was checked.
+    labels:
+      RESOLVES: The link loaded.
+      BROKEN: The link returned an error or could not be loaded.
+      REDIRECTS_GENERIC: A link to a specific page landed on the site's home page instead (the artifact has moved or is gone).
+      LOGIN_REQUIRED: The link asks for a sign-in (HTTP 401, or it led to a sign-in page). The link checker decides whether a free account opens it.
+      BLOCKED: The server refused the automated check (HTTP 403 or 429, a captcha or bot check). Says nothing about whether the artifact exists.
+      ARCHIVE_ONLY: The link leads to an archive copy of the page. The copy is judged like the page itself, by what it still gives.
+      UNCHECKED: The server could not be reached when the link was checked.
+
+  # Used in: obtainability, identification and implementation_availability (only ACCESSIBLE links give anything).
+  accessibility:
+    description: >-
+      Whether a page or link could be reached and its content inspected; for a landing page, whether its text
+      could be read. From a link's resolution: RESOLVES, ARCHIVE_ONLY and REDIRECTS_GENERIC are ACCESSIBLE;
+      BROKEN, BLOCKED and UNCHECKED are NOT_ACCESSIBLE; LOGIN_REQUIRED depends on the login. Whether the content
+      helps reproduction is told by relevance and provides, not by this label.
+    labels:
+      ACCESSIBLE: >-
+        The page loaded and its content could be inspected, including an archive copy and a page that turned out
+        not to hold the artifact; or it asks for a sign-in that a free account on a public platform opens, and it
+        points to a specific item there (e.g. one script on a cloud code platform, one dataset on a data-sharing
+        platform).
+      NOT_ACCESSIBLE: >-
+        The page could not be reached or read, needs an institutional or private login, or is a platform's front
+        page behind a sign-in.
+
+  # Used in: obtainability (OWN_ARTIFACT or THIRD_PARTY) and implementation_availability (OWN_ARTIFACT).
+  link_relevance:
+    description: Whether the content behind a link belongs to the publication.
+    labels:
+      OWN_ARTIFACT: The content was produced by the authors for this publication (it cites the paper, matches its method or data, or is owned by its authors).
+      THIRD_PARTY: >-
+        The content belongs to someone else: a base framework, tool, or public dataset the authors used, or the
+        portal, catalogue or home page of the provider of such a dataset.
+      UNRELATED: >-
+        The content has no clear relation to the publication, or the site does not hold the named artifact,
+        including a link that now lands on a site's home page instead of the artifact (REDIRECTS_GENERIC).
+      UNDETERMINED: The content could not be inspected well enough to decide. A link that is NOT_ACCESSIBLE is UNDETERMINED.
+
+  # ---- Stage 3: dataset research (dataset availability checker, by name) ----
+
+  # Used in: obtainability (the dataset access reference).
+  reference_access:
+    description: >-
+      How the product named can be obtained in practice. When it has several routes (free programmes, commercial
+      sales, national portals), take the most open route that gives that product (same product level, resolution
+      and period), in this order: OPEN, OPEN_REGISTRATION, PAID, RESTRICTED. A free route that gives only a
+      different product (e.g. a mosaic instead of the scenes) does not count.
+    labels:
+      OPEN: Free to download without an account.
+      OPEN_REGISTRATION: >-
+        Free to any researcher who registers, applies or accepts terms (including non-commercial licences and
+        research programmes open to any applicant), and that route gives the product named.
+      PAID: The product named is obtained by purchase or subscription, and no free route open to any researcher gives it.
+      RESTRICTED: >-
+        The only route is limited to certain countries, institutions or projects, or needs a proposal or request
+        that can be refused.
+      UNKNOWN: No provider or catalogue for the dataset could be found.
+
+  # ---- Stage 4: assessment (report writer; the labels of earlier stages are values in its input) ----
+
+  # Used in: data_need and the decision table.
+  obtainability:
+    description: >-
+      Whether a dataset can be obtained, from its best route: one of its own links, or another checked link whose
+      provides names it, that is ACCESSIBLE and gives DATA with relevance OWN_ARTIFACT or THIRD_PARTY; its entry
+      in the dataset access reference; or, for STUDY data the authors derived from another dataset of the analysis
+      (named in its source) and did not share, rebuilding it, which is possible when its source is obtainable and
+      the dataset is documented THOROUGH, and makes it as obtainable as its source. A link that resolves but gives
+      no data, or a link that is not accessible, is not evidence against the dataset: use the other routes.
+      Obtainable means OBTAINABLE_FREE or OBTAINABLE_PAID.
+    labels:
+      OBTAINABLE_FREE: >-
+        Free to obtain: through an ACCESSIBLE link giving the data (including an item a free account on a public
+        platform opens), by the reference as OPEN or OPEN_REGISTRATION, or by rebuilding it from a free source.
+      OBTAINABLE_PAID: >-
+        Obtainable only by purchase or subscription (reference PAID, or rebuilt from a paid source), with no free
+        route.
+      NOT_OBTAINABLE: >-
+        No route gives it: the reference says RESTRICTED, or the data was produced for the study and is not shared
+        (including "available upon request") and cannot be rebuilt.
+      UNDETERMINED: >-
+        Its access could not be established: the reference says UNKNOWN, or its only links could not be checked
+        (UNCHECKED or BLOCKED) and there is no other route. Not obtainable for now, but not shown to be unavailable.
+
+  # Used in: decision table rows 2 and 4 (identified = LINKED or DOCUMENTED).
+  identification:
+    description: Whether the exact data the paper used is pinned down, so that what a reader obtains is the same data.
+    labels:
+      LINKED: >-
+        An ACCESSIBLE checked link whose provides names the dataset gives the data itself (its own record, DOI,
+        dataset or download page, shared by the authors or by its provider).
+      DOCUMENTED: No link gives the data, but its documentation in the analysis is THOROUGH.
+      UNIDENTIFIED: No link gives the data, and its documentation is PARTIAL or NONE.
+
+  # Used in: decision table rows 2 and 3 (AVAILABLE).
+  implementation_availability:
+    description: >-
+      Whether the authors' own part of a method's implementation can be obtained, from the link checks whose
+      provides names the method. The own part is what the authors made for this study: their code (NEW_CODE);
+      their code changes, trained weights or configuration (ADAPTED_CODE); their tool settings, rule set or
+      project file (EXISTING_TOOL); for PRIOR_METHOD, the cited implementation. It counts when an ACCESSIBLE link
+      with relevance OWN_ARTIFACT (any relevance for PRIOR_METHOD) gives CODE, MODEL_WEIGHTS or CONFIGURATION for
+      the method. The base the method builds on (a framework, its pretrained weights, a tool) only has to be named
+      or cited, never linked. Settings described only in the paper count through the method's documentation, not
+      here.
+    labels:
+      AVAILABLE: The authors' own part can be obtained.
+      BASE_ONLY: The own part is not shared, but the base it builds on is named or cited (not used for NEW_CODE).
+      NOT_AVAILABLE: The own part is not shared and no base is named. For NEW_CODE, the authors' code is not shared.
+
+  # Used in: decision table rows 1 and 2.
+  data_need:
+    description: >-
+      How far the paper's data can be obtained, from the obtainability of its required datasets: those with an
+      INPUT, FIT, VALIDATION, TEST or UNSURE role (a dataset whose only role is PRETRAINING is not required). An
+      UNDETERMINED dataset counts as not obtainable here; its effect on the status is set in reproducibility_status.
+    labels:
+      COMPLETE: Every required dataset is OBTAINABLE_FREE.
+      LIMITED: >-
+        Neither COMPLETE nor INSUFFICIENT: a TEST dataset and every INPUT dataset are obtainable, but some required
+        dataset is OBTAINABLE_PAID or not obtainable.
+      INSUFFICIENT: No TEST dataset is obtainable, or an INPUT dataset is not obtainable.
+
+  # The verdict.
+  reproducibility_status:
+    description: >-
+      Whether the paper's method can be attempted from what the authors made available, not whether reproduction
+      succeeds. Judged for the paper as a whole. Every method of the analysis is a proposed method (the authors'
+      own, or the published method the study applies or transfers). Obtainable is defined in obtainability,
+      identified means LINKED or DOCUMENTED (identification), and the required datasets are those of data_need.
+      Take the first row whose conditions hold:
+        1. The data need is INSUFFICIENT: NOT.
+        2. A proposed method has an AVAILABLE implementation, the data need is COMPLETE, and every required
+           dataset is identified: DIRECT.
+        3. A proposed method has an AVAILABLE implementation, and every FIT dataset is obtainable or a checked
+           link gives the method's fitted parameters: its trained weights or model file, or its calibrated rule
+           set or configuration (MODEL_WEIGHTS or CONFIGURATION in its artifact kinds, the method in its
+           provides): PARTIAL.
+        4. A proposed method is documented THOROUGH; every required dataset is obtainable, except datasets whose
+           only role is TEST and, for a RULE_BASED method that is not hybrid, its FIT datasets (a THOROUGH
+           rule-based method states its fitted values); and every obtainable required dataset is identified:
+           PARTIAL.
+        5. Otherwise: NOT.
+      Then, if a dataset is UNDETERMINED and the paper would reach a better status were that dataset
+      OBTAINABLE_FREE, the status is UNDETERMINED. Name in the justification the row that applies, how the
+      deciding method is documented, how the required datasets are obtained and identified, the data need, and
+      any UNDETERMINED dataset that decides the status.
+    labels:
+      DIRECT: >-
+        The method can be attempted directly with the authors' implementation and free, identified data, and
+        checked against the reported results (row 2).
+      PARTIAL: >-
+        The method can be attempted with one gap: data to buy, to identify, or to replace while the fitted
+        parameters are shared (row 3); or a reimplementation from a THOROUGH description (row 4).
+      NOT: No route to attempt the method is open (rows 1 and 5).
+      UNDETERMINED: The status depends on a dataset whose access could not be established; to be reviewed.
+
+schemas:
+
+  ScreeningResult:
+    description: Abstract screening decision for one paper, from its title and abstract only.
+    fields:
+      main_contribution: {type: str, description: "One sentence in your own words: what the paper builds, proposes or evaluates as its main contribution. Not its background or motivation."}
+      decision: {type: screening_decision}
+      reason: {type: str, description: "About 50 words. INCLUDE: name the mapping method and the datasets. EXCLUDE: name the single exclusion criterion (1)-(4) that applies and why."}
+
+  Dataset:
+    description: >-
+      One dataset that the paper's own method uses: a landslide inventory used for fitting, validating or
+      testing, or any other input such as imagery, elevation models or auxiliary variables. Do not list datasets
+      that appear only in the introduction or related work.
+    fields:
+      name: {type: str, description: "The dataset's name exactly as the paper gives it (sensor and product level, inventory or benchmark name, e.g. 'Sentinel-2 Level-1C' rather than 'Sentinel-2' when the paper says so). For a named product, catalogue or benchmark, the name is that name only, without the study area, dates or contents (e.g. 'Bijie Landslide Dataset', not 'Bijie dataset: TripleSat imagery and boundaries'); add its acronym in parentheses if the paper gives one. Use the authors' own name for an inventory they created if they gave one. If the paper gives no name, write a descriptive one from its content, area and date or sensor (e.g. 'Landslide polygons, <area> <year>, from Sentinel-2'). Never a bare category such as 'satellite imagery' or 'a landslide inventory'."}
+      roles: {type: "list[dataset_role]"}
+      provenance: {type: dataset_provenance}
+      documentation: {type: dataset_documentation}
+      source: {type: str, optional: true, description: "The provider or organisation named for the dataset; the authors if they created it, and for data they derived from another dataset also that dataset's name exactly as in this analysis (e.g. 'the authors, from Bijie Landslide Dataset'); null if none is named."}
+      link: {type: str, optional: true, description: "The exact retrieval URL as printed in the paper, otherwise null. Never construct or guess a URL."}
+
+  Method:
+    description: >-
+      One method whose results the paper reports as its contribution: a new method, a variant or adaptation the
+      authors propose and evaluate, or a published method that the study applies or transfers to new data as its
+      main subject (PRIOR_METHOD or EXISTING_TOOL). Baseline or comparison methods by other authors are never
+      entries.
+    fields:
+      name: {type: str, description: "The method's name exactly as the paper states it. Never a category such as 'deep learning model'. If the paper names none, use a short descriptive name built from its components."}
+      implementation_origin: {type: implementation_origin}
+      documentation: {type: method_documentation}
+      approach: {type: method_approach}
+      hybrid: {type: bool, description: "True only when two or more approaches are substantive parts of the workflow (e.g. a rule-based step and a learned classifier both decide the outcome). Rule-based pre- or post-processing around one approach is not hybrid."}
+      summary: {type: str, optional: true, description: "A few sentences: the workflow steps in order, the inputs used, and the component that makes the landslide decision."}
+      source: {type: str, optional: true, description: "The cited publication (PRIOR_METHOD), the tool or base framework (EXISTING_TOOL, ADAPTED_CODE), the authors (NEW_CODE), or null"}
+      link: {type: str, optional: true, description: "The exact retrieval URL of the implementation as printed in the paper, or null. Never construct or guess a URL."}
+
+  PaperAnalysis:
+    description: >-
+      The datasets and the method(s) of one paper, extracted from its full text. Search the whole paper for each
+      dataset and method, including figures, tables and data availability notes.
+    fields:
+      datasets: {type: "list[Dataset]", description: "Every distinct dataset used by the method(s), one entry each. Empty list if none can be identified."}
+      methods: {type: "list[Method]", description: "The paper's method(s), one entry per method or variant whose results are reported (see Method). Empty only if the paper reports no mapping results."}
+
+  Link:
+    description: >-
+      An artifact that the publication points to, whether it is named in the paper's text or on its landing
+      page. Whether the link can be reached is checked by the pipeline, not stated here.
+    fields:
+      name: {type: str, description: "Short name or label of the artifact, as the publication gives it"}
+      artifact_kind: {type: "list[artifact_kind]"}
+      link: {type: str, optional: true, description: "The exact retrieval URL as printed in the publication, or null. Never construct or guess a URL."}
+
+  LandingPageAvailability:
+    description: >-
+      Artifact availability stated on the publication's landing page (the DOI page), which often carries the
+      authors' data and code availability statements. Report exactly what the page shows.
+    fields:
+      access_status: {type: accessibility}
+      links: {type: "list[Link]", description: "Every artifact link or named artifact on the page. Empty list if none."}
+      author_statement: {type: str, optional: true, description: "Direct author statement on availability or reproducibility"}
+
+  LinkAssessment:
+    extends: Link
+    description: >-
+      What a link contains and whether it belongs to the publication. Extends Link with the assessment.
+    fields:
+      access: {type: accessibility}
+      relevance: {type: link_relevance}
+      provides: {type: "list[str]", description: "The names of every dataset and method of the analysis that this link gives access to (their data, code, weights or configuration), exactly as named in the analysis, not only the finding that cites the link. A README or release that links a dataset's download page or weight files provides them. A dataset is provided only by its own page (its record, DOI, dataset or download page), not by the portal, catalogue, search page or home page of its provider: for those, the dataset access reference decides. Result maps or predicted outputs are not the reference dataset. Empty list if none."}
+      evidence: {type: str, description: "What on the page supports the judgement (README, citation, owner, file names), 1-3 sentences"}
+
+  LinkRecord:
+    description: "One checked link of a paper, as stored: its resolution result from the pipeline and its assessment."
+    fields:
+      url: {type: str, description: "The link as it was checked."}
+      status: {type: resolution_status}
+      http_status: {type: int, optional: true}
+      final_url: {type: str, optional: true}
+      note: {type: str, optional: true}
+      name: {type: str, description: "The link's name, as given in the assessment."}
+      artifact_kind: {type: "list[artifact_kind]"}
+      access: {type: accessibility}
+      relevance: {type: link_relevance}
+      provides: {type: "list[str]", optional: true}
+      evidence: {type: str}
+
+  DatasetAccess:
+    description: Real-world access status of a named dataset.
+    fields:
+      name: {type: str, description: "The dataset's name, as given to the researcher"}
+      summary: {type: str, description: "One sentence: what it is and who maintains it"}
+      access: {type: reference_access}
+      access_notes: {type: str, description: "Provider(s)/portal(s) through which it can be obtained"}
+      source_url: {type: str, optional: true, description: "URL supporting the judgement, or null"}
+
+  DatasetAccessResearch:
+    description: Results of researching several datasets.
+    fields:
+      entries: {type: "list[DatasetAccess]", description: "One entry per researched dataset"}
+
+  DatasetAssessment:
+    description: >-
+      The judgement for one dataset of the paper: whether it can be obtained and whether the exact data is pinned
+      down. The name is the key that links it to the dataset in the analysis, where its roles and other details
+      are recorded.
+    fields:
+      name: {type: str, description: "The dataset's name exactly as in the analysis. This is the key."}
+      obtainability: {type: obtainability}
+      identification: {type: identification}
+      reason: {type: str, description: "One sentence: the link or source that decides it, and why."}
+
+  MethodAssessment:
+    description: >-
+      The implementation judgement for one method of the paper, made from the method's links in the link checks.
+      The name is the key that links it to the method in the analysis, where its origin and documentation are
+      recorded.
+    fields:
+      name: {type: str, description: "The method's name exactly as in the analysis. This is the key."}
+      implementation: {type: implementation_availability}
+      reason: {type: str, description: "One or two sentences: the links checked, their access and relevance, and why the implementation is or is not available."}
+
+  ReproducibilityVerdict:
+    description: >-
+      The reproducibility assessment of one paper: its datasets and methods with their assessments, the data
+      need, and the verdict.
+    fields:
+      datasets: {type: "list[DatasetAssessment]", description: "Every dataset of the analysis, assessed. Empty list if none."}
+      methods: {type: "list[MethodAssessment]", description: "Every method of the analysis, assessed."}
+      data_need: {type: data_need}
+      status: {type: reproducibility_status}
+      justification: {type: str, description: "One or two objective sentences (max ~60 words) giving the reasons behind the status. Do not repeat the label."}
+
+# Per-paper reports: one JSON file per included paper, assembled from the masterlist columns.
+# Each section names the column it is read from (`source`) and the model that validates it.
+# `join` merges the items of a list in another column into this one, matched by `key`.
+# `exclude` drops fields that another section already gives, `rename` renames fields, and
+# `spread` puts the fields of a section at the top level of the report.
+report:
+  directory: 06_assessment
+  sections:
+    datasets:
+      source: Datasets
+      model: "list[Dataset]"
+      join: {key: name, source: Assessment_Report, path: datasets, model: "list[DatasetAssessment]"}
+    methods:
+      source: Methods
+      model: "list[Method]"
+      join: {key: name, source: Assessment_Report, path: methods, model: "list[MethodAssessment]"}
+    availability:
+      source: Landing_Page
+      model: LandingPageAvailability
+    links:
+      source: Link_Checks
+      model: "list[LinkRecord]"
+    verdict:
+      source: Assessment_Report
+      model: ReproducibilityVerdict
+      spread: true
+      exclude: [datasets, methods]
+      rename: {status: reproducibility_status, justification: reproducibility_assessment}

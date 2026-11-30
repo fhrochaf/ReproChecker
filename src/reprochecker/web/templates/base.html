@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}ReproChecker{% endblock %}</title>
+  <link rel="preload" href="/static/fonts/jost-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/idiomorph-ext.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+  {% block scripts %}{% endblock %}
+</head>
+<body hx-ext="morph" data-state="{{ page_state | default('') }}" data-run="{{ name | default('') }}">
+<header class="masthead"><div class="inner">
+  <a class="brand" href="/">
+    {% include "_mark.html" %}
+    <span>Repro<b>Checker</b></span>
+  </a>
+  <div class="spacer"></div>
+  <a class="btn primary" href="/#new">New run</a>
+  {% set recent = recent_runs() %}
+  <details class="switcher">
+    <summary>{{ name if name is defined and name else "Select run" }}</summary>
+    <div class="menu">
+      <div class="menu-head">Previous runs</div>
+      {% for r in recent %}
+        <a href="/runs/{{ r.name }}" class="{{ 'current' if r.name == (name | default('')) }}">
+          <span class="menu-name">{{ r.name }}</span>
+          <span class="chip {{ r.state_class }}">{{ r.state_label }}</span>
+        </a>
+      {% else %}
+        <p class="muted small" style="margin:6px 12px">No runs yet.</p>
+      {% endfor %}
+      <div class="menu-foot"><a href="/">All runs</a></div>
+    </div>
+  </details>
+</div></header>
+<main class="sheet">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

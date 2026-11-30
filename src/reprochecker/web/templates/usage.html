@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Usage · {{ name }}{% endblock %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="tool-body">
+<section class="section">
+  <div class="head"><h2>Token usage</h2>
+    {% if totals %}<span class="muted small"><span data-count="{{ totals.TOTAL.total_tokens }}">{{ "{:,}".format(totals.TOTAL.total_tokens) }}</span> tokens in {{ totals.TOTAL.calls }} calls</span>{% endif %}</div>
+  {% if totals %}
+  {% set peak = totals.values() | map(attribute="total_tokens") | max %}
+  <div class="legend"><span><i style="background:var(--accent)"></i>input</span><span><i style="background:var(--class-2)"></i>reasoning</span><span><i style="background:var(--class-1)"></i>other output</span></div>
+  <div class="panel flat" style="padding:6px 18px">
+    {% for key, t in totals.items() if key != "TOTAL" %}
+    {% set w = 100 * t.total_tokens / peak if peak else 0 %}
+    <div class="usage-row">
+      <div><div style="font-weight:600">{{ key.split(" | ")[0] }}</div><div class="muted small">{{ key.split(" | ")[1] if " | " in key }} · {{ t.calls }} call{{ "s" if t.calls != 1 }}</div></div>
+      <div class="stack" style="width: {{ w }}%">
+        <div class="in" style="flex: {{ t.input_tokens }}"></div>
+        <div class="rs" style="flex: {{ t.reasoning_tokens }}"></div>
+        <div class="out" style="flex: {{ t.output_tokens - t.reasoning_tokens if t.output_tokens > t.reasoning_tokens else 0 }}"></div>
+      </div>
+      <div class="num" style="text-align:right">{{ "{:,}".format(t.total_tokens) }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<div class="panel flat empty">No LLM calls recorded yet.</div>{% endif %}
+</section>
+
+<section class="section">
+  <div class="head"><h2>Trace</h2><span class="muted small">Latest 200 events, newest first · full log in <code>logs/trace.jsonl</code></span></div>
+  <ul class="feed">
+    {% for e in events %}<li><span class="muted">{{ e.ts.replace("T", " ")[:19] }}</span><span style="font-weight:600">{{ e.event.replace("_", " ") }}</span><code>{{ e.detail }}</code></li>{% endfor %}
+  </ul>
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,46 @@
+{# Structured editor for the agents. Field names match study_editor.agents_from_form. #}
+<form method="post" action="/runs/{{ name }}/study/agents/form" class="struct-editor">
+  <input type="hidden" name="base_hash" value="{{ base_hash }}">
+  <button type="submit" name="action" value="validate" class="sr-only" tabindex="-1">Validate</button>
+
+  <div class="editor-actions">
+    <span>{% if dirty %}<strong>Unsaved changes.</strong>{% else %}Who each agent is, what it is asked, and which model it uses.{% endif %}</span>
+    <div class="spacer"></div>
+    <button type="submit" name="action" value="validate">Validate</button>
+    <button type="submit" name="action" value="save" class="primary" {% if active %}disabled title="The run is being processed"{% endif %}>Save</button>
+  </div>
+
+  {% for a in agents %}
+  <details class="struct-card agent-card" {% if loop.first %}open{% endif %}>
+    <summary><span class="card-title">{{ a.label }}</span> <span class="muted small">{{ a.model or "default model" }}</span></summary>
+    <div class="agent-grid">
+      <div>
+        <div class="fields">
+          <div><label for="{{ a.name }}__model">Model</label>
+            <input type="text" id="{{ a.name }}__model" name="{{ a.name }}__model" value="{{ a.model }}" placeholder="run default (Config tab)"></div>
+          <div><label for="{{ a.name }}__temperature">Temperature</label>
+            <input type="number" step="any" id="{{ a.name }}__temperature" name="{{ a.name }}__temperature" value="{{ a.temperature }}" placeholder="run default"></div>
+        </div>
+        <div class="check"><input type="checkbox" id="{{ a.name }}__dr" name="{{ a.name }}__domain_reference" value="1" {% if a.domain_reference %}checked{% endif %}>
+          <label for="{{ a.name }}__dr">Give this agent the domain reference</label></div>
+        <label for="{{ a.name }}__system_prompt">Role and standing rules</label>
+        <textarea id="{{ a.name }}__system_prompt" name="{{ a.name }}__system_prompt" rows="5" class="prose-input">{{ a.system_prompt }}</textarea>
+        <label for="{{ a.name }}__prompt">Task</label>
+        <textarea id="{{ a.name }}__prompt" name="{{ a.name }}__prompt" rows="14" class="prose-input">{{ a.prompt }}</textarea>
+      </div>
+      <aside class="agent-help">
+        <h3>Placeholders</h3>
+        {% if a.inputs %}
+        <p class="help">Filled by the pipeline for each call:</p>
+        <p>{% for p in a.inputs %}<code class="chip-code">{{ "{" ~ p ~ "}" }}</code> {% endfor %}</p>
+        {% endif %}
+        <p class="help">From the study definitions:</p>
+        <p>{% for k in a.study %}<code class="chip-code">{{ "{study." ~ k ~ "}" }}</code> {% endfor %}</p>
+        <p>{% for k in a.classes %}<code class="chip-code">{{ "{classes." ~ k ~ "}" }}</code> {% endfor %}</p>
+        <h3>Fixed by the pipeline</h3>
+        <p class="help">Records: <strong>{{ a.output_model }}</strong>{% if a.tools %}<br>Tools: {{ a.tools | join(", ") }}{% endif %}</p>
+      </aside>
+    </div>
+  </details>
+  {% endfor %}
+</form>

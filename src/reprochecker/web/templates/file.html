@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} · {{ name }}{% endblock %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="tool-body">
+
+<h2 style="margin-top:18px">{{ label }}</h2>
+{% if path.endswith("scopus_search.csv") %}
+  <p class="muted">The masterlist: one row per paper; each stage adds its columns. First {{ table.rows | length if table else 0 }} rows shown, long values shortened.
+    To edit it, open <code>scopus_search.csv</code> in the run directory while the run waits at a review.</p>
+{% endif %}
+{% if table %}
+  <div class="scroll">
+    <table>
+      <thead><tr>{% for c in table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in table.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table>
+  </div>
+{% elif html %}
+  <div class="panel rendered">{{ html }}</div>
+{% elif text is not none %}
+  <div class="panel {{ 'prose-view' if markdown else '' }}"><pre class="{{ 'prose' if markdown else '' }}">{{ text }}</pre></div>
+{% else %}
+  <p class="muted">No preview for this file.</p>
+{% endif %}
+</div>
+{% endblock %}

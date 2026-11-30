@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · ReproChecker{% endblock %}
+{% block content %}
+{% include "_run_header.html" %}
+<div class="meta">
+  <span>Created {{ run.created_at.replace("T", " ")[:16] }} UTC</span>
+  {% if run.search and run.search.query %}<span>Query {{ run.search.query_source or "" }}</span>{% endif %}
+  <button id="notify" class="pill" type="button" hidden>Notify me when a review is needed</button>
+</div>
+
+{% if run.pending_gate %}{% set g = run.pending_gate %}
+<section class="review-panel" aria-live="polite">
+  <div class="eyebrow">Review needed · stage {{ run.pipeline_index[g.stage] }} of {{ run.pipeline | length }}</div>
+  <h2>Review: {{ g.stage.replace("_", " ") }}</h2>
+  <p class="muted" style="margin:0">Check the outputs. You can edit them on disk first; the next stage uses the files as they are, and edits are recorded in the review log.</p>
+  <ul class="outputs">
+    {% for o in g.outputs %}<li><a href="/runs/{{ name }}/file?path={{ o | urlencode }}">{{ o | file_label }}</a></li>{% endfor %}
+  </ul>
+  {% if g.stage in ("build_query", "scopus_search") and run.search and run.search.query_warnings %}
+    <div class="msg bad" role="alert"><strong>Check the query.</strong>
+      {% for w in run.search.query_warnings %}<div>{{ w }}</div>{% endfor %}</div>
+  {% endif %}
+  {% set fb = feedback_stages.get(g.stage) %}
+  {% set nxt = run.pipeline[run.pipeline_index[g.stage]] if run.pipeline_index[g.stage] < run.pipeline | length else none %}
+  {% set can_rerun = not (g.stage == "build_query" and query_only) %}
+
+  {% macro query_field(id, help) %}
+    <label for="{{ id }}">Scopus query</label>
+    <textarea id="{{ id }}" name="query" rows="4" spellcheck="false">{{ run.search.query or "" }}</textarea>
+    <p class="help">{% if run.search.query_rationale %}{{ run.search.query_rationale }} {% endif %}{{ help }}</p>
+  {% endmacro %}
+  {% macro pdf_dir_field(id, help) %}
+    <label for="{{ id }}">Publications directory</label>
+    <div class="inline-field">
+      <input type="text" id="{{ id }}" name="pdf_dir" value="{{ run.pdf_dir_setting }}" placeholder="pdfs/ in the run directory (default)">
+      <button type="button" data-browse="#{{ id }}">Browse…</button>
+    </div>
+    <p class="help" data-browse-msg hidden></p>
+    <p class="help">Publications named <code>&lt;EID&gt;.pdf</code> are read from this directory, and the ones the pipeline downloads are saved in it. {{ help }}</p>
+  {% endmacro %}
+
+  <div class="decisions">
+    <form method="post" action="/runs/{{ name }}/decide" class="decision">
+      <div class="eyebrow">Continue</div>
+      <h3>{% if nxt %}Approve and go on to {{ nxt.label | lower }}{% else %}Approve and finish{% endif %}</h3>
+      <p class="help">The outputs above are kept as they are now.</p>
+      {% if g.stage == "build_query" and run.search %}{{ query_field("query", "Your edits are used for the search.") }}{% endif %}
+      {% if g.stage == "screen_abstracts" %}{{ pdf_dir_field("pdf_dir", "Used by publication retrieval; your last choice is kept for this run.") }}{% endif %}
+      <div class="decision-actions"><button id="do-approve" class="primary" name="action" value="approve" type="submit">Approve and continue</button></div>
+    </form>
+
+    {% if can_rerun %}
+    <form method="post" action="/runs/{{ name }}/decide" class="decision">
+      <div class="eyebrow">Correct</div>
+      <h3>Rerun {{ run.pipeline[run.pipeline_index[g.stage] - 1].label | lower }}</h3>
+      <p class="help">Discards these outputs and runs this stage again{% if fb or g.stage in ("scopus_search", "acquire_fulltext") %} with the changes below{% endif %}.</p>
+      {% if g.stage == "scopus_search" and run.search %}{{ query_field("query-rerun", "Edit the query to search with it.") }}{% endif %}
+      {% if g.stage == "acquire_fulltext" %}{{ pdf_dir_field("pdf_dir", "Rerun to pick up PDFs added since, or to use another directory.") }}{% endif %}
+      {% if fb %}
+        {% set earlier = run.gates | selectattr("stage", "equalto", g.stage) | selectattr("action", "equalto", "rerun")
+                         | selectattr("feedback") | map(attribute="feedback") | list %}
+        {% if earlier %}
+        <div class="earlier-feedback">
+          <div class="eyebrow">Earlier feedback for this stage, still applied</div>
+          <ol>{% for f in earlier %}<li>{{ f }}</li>{% endfor %}</ol>
+        </div>
+        {% endif %}
+        <label for="feedback">{{ fb }}{% if earlier %} (added to the earlier feedback){% endif %}</label>
+        <textarea id="feedback" name="feedback" rows="3"></textarea>
+      {% endif %}
+      <div class="decision-actions"><button id="do-rerun" name="action" value="rerun" type="submit">Rerun stage</button></div>
+    </form>
+    {% endif %}
+  </div>
+
+  <form method="post" action="/runs/{{ name }}/decide" class="abort-form">
+    <button class="ghost danger" name="action" value="abort" type="submit" data-confirm="Abort this run? It cannot be continued afterwards.">Abort run</button>
+  </form>
+</section>
+{% endif %}
+
+{% include "_live.html" %}
+
+{% if not run.active and not run.pending_gate and run.status != "created" %}
+<form method="post" action="/runs/{{ name }}/restart" class="restart-form">
+  <label for="restart-stage">Run again from</label>
+  <select id="restart-stage" name="stage">
+    {% for p in run.pipeline %}<option value="{{ p.key }}" {% if p.key == run.restart_default %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+  </select>
+  <div class="check"><input type="checkbox" id="redo_all" name="redo_all" value="true"><label for="redo_all">Redo every paper (not only new or changed ones)</label></div>
+  <button type="submit">Run</button>
+  <div class="restart-dir">
+    <label for="restart-pdf-dir">Publications directory</label>
+    <div class="inline-field">
+      <input type="text" id="restart-pdf-dir" name="pdf_dir" value="{{ run.pdf_dir_setting }}" placeholder="pdfs/ in the run directory (default)">
+      <button type="button" data-browse="#restart-pdf-dir">Browse…</button>
+    </div>
+  </div>
+</form>
+{% endif %}
+
+<div class="grid-2">
+{% if run.search and run.search.query %}
+<section class="section">
+  <div class="head"><h2>Scopus search</h2><span class="muted small">Every retrieval is kept; results change as Scopus re-indexes.</span></div>
+  <table class="kv">
+    <tr><th>Query</th><td><code class="query">{{ run.search.query }}</code>
+      <div class="help">{{ run.search.query_source or "" }}{% if run.search.query_edited_at %} · edited {{ run.search.query_edited_at }}{% endif %}</div></td></tr>
+    {% if run.search.query_rationale and not run.pending_gate %}<tr><th>Rationale</th><td>{{ run.search.query_rationale }}</td></tr>{% endif %}
+    <tr><th>Requested</th><td>{{ run.search.request_created_at.replace("T", " ")[:19] }} UTC</td></tr>
+  </table>
+  <h3 class="sub-head">Retrievals</h3>
+  {% if run.search.retrievals %}
+  <table>
+    <thead><tr><th>Retrieved (UTC)</th><th class="num">Reported</th><th class="num">Retrieved</th><th>Raw</th></tr></thead>
+    <tbody>
+    {% for r in run.search.retrievals | reverse %}
+      <tr><td>{{ r.retrieved_at.replace("T", " ")[:19] }}</td><td class="num">{{ "{:,}".format(r.scopus_total_results or 0) }}</td>
+        <td class="num">{{ "{:,}".format(r.records_retrieved) }}{% if r.max_results %}<div class="help">cap {{ r.max_results }}</div>{% endif %}</td>
+        <td><a href="/runs/{{ name }}/file?path={{ ('01_search/' ~ r.raw_file) | urlencode }}">responses</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">Not searched yet.</p>{% endif %}
+</section>
+{% elif run.search_error %}<div class="msg bad">{{ run.search_error }}</div>{% endif %}
+
+{% if run.gates %}
+<section class="section">
+  <div class="head"><h2>Review log</h2><span class="muted small">{{ run.gates | length }} decisions</span></div>
+  <table>
+    <thead><tr><th>When (UTC)</th><th>Stage</th><th>Decision</th><th>Edited</th><th>Feedback</th></tr></thead>
+    <tbody>
+    {% for g in run.gates | reverse %}
+      <tr><td class="muted">{{ g.at.replace("T", " ")[:19] }}</td><td>{{ g.stage.replace("_", " ") }}</td>
+        <td>{{ g.action }}{% if g.mode == "auto" %} <span class="muted">(auto)</span>{% endif %}</td>
+        <td>{{ g.edited | map("file_label") | join(", ") }}</td><td>{{ g.feedback or "" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+</div>
+{% endblock %}
