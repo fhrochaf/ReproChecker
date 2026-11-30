@@ -6,7 +6,7 @@
 
 ![ReproChecker web interface](docs/images/ui_cover.png)
 
-An agentic pipeline that audits a body of scientific literature for **potential reproducibility**: whether the method a paper proposes could be reproduced from the code and data its authors made available.
+An agentic pipeline that audits a body of scientific literature for **potential reproducibility**: whether the method a paper proposes is potentially reproducible from the code and data its authors made available.
 
 ## 📋 Table of Contents
 
