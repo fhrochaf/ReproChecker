@@ -93,6 +93,24 @@ def acquire(eid: str, doi: str, pdf_dir: Path, cfg: RunConfig) -> tuple[str, str
     return "", "not found"
 
 
+def pdf_links(pdf_path: Path) -> list[str]:
+    """The web addresses behind the hyperlinks of a PDF (empty if there are none or they cannot be read)."""
+    if pdf_path.suffix.lower() != ".pdf":
+        return []
+    from pypdf import PdfReader
+
+    found: dict[str, None] = {}
+    try:
+        for page in PdfReader(str(pdf_path)).pages:
+            for ref in page.get("/Annots") or []:
+                uri = ref.get_object().get("/A", {}).get("/URI")
+                if uri and str(uri).lower().startswith("http"):
+                    found[str(uri)] = None
+    except Exception:  # noqa: BLE001 - hyperlinks only help to repair addresses
+        pass
+    return list(found)
+
+
 def extract_text(pdf_path: Path) -> str:
     if pdf_path.suffix.lower() == ".txt":
         return pdf_path.read_text(encoding="utf-8", errors="replace")

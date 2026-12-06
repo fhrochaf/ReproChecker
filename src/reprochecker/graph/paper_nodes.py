@@ -4,7 +4,7 @@ Columns written (a user correction goes in `User_<column>`, which wins):
     screen_abstracts   Screening_Decision, Screening_Reason
     acquire_fulltext   Fulltext_File (<EID>.pdf or <EID>.txt in the publications directory), Fulltext_Source
     analyze_papers     Datasets, Methods (JSON lists), Landing_Page (JSON), Link_Checks (JSON), Analysis_Notes
-                       (each pass's own output, before reconciling: analysis_passes.jsonl at the run root)
+                       (each pass's own output: analysis_passes.jsonl at the run root)
     research_datasets  (dataset_access_reference.json at the run root)
     assess_papers      Reproducibility_Status, Reproducibility_Justification
     export             (summary.json at the run root)
@@ -25,7 +25,7 @@ from ..masterlist import USER_PREFIX, read_masterlist, write_masterlist
 from ..report import write_reports
 from ..runs import Run
 from ..stages import analysis as an
-from ..stages.fulltext import acquire, extract_text
+from ..stages.fulltext import acquire, extract_text, pdf_links
 from ..tools import read_page
 from ..stages.papers import process, select
 from .state import RunState
@@ -97,8 +97,7 @@ def screen_abstracts(state: RunState) -> dict:
         inc = int((done & _included(frame, run)).sum())
         return {"screened": int(done.sum()), "included": inc, "excluded": int(done.sum()) - inc}
 
-    stats = process(run, "screen_abstracts", df, todo, fps, work, counts=counts)
-    stats.skipped = skipped
+    stats = process(run, "screen_abstracts", df, todo, fps, work, counts=counts, kept=skipped)
     inc = _included(df, run)
     screened = int(_filled(df, "Screening_Decision").sum())
     _finish(run, "screen_abstracts", stats, screened=screened, included=int(inc.sum()),
@@ -126,8 +125,7 @@ def acquire_fulltext(state: RunState) -> dict:
         got = int((done & _filled(frame, "Fulltext_File")).sum())
         return {"retrieved": got, "not_retrieved": int(done.sum()) - got}
 
-    stats = process(run, "acquire_fulltext", df, todo, fps, work, counts=counts)
-    stats.skipped = skipped
+    stats = process(run, "acquire_fulltext", df, todo, fps, work, counts=counts, kept=skipped)
     retrieved = int((eligible & _filled(df, "Fulltext_File")).sum())
     _finish(run, "acquire_fulltext", stats, sought=int(eligible.sum()), retrieved=retrieved,
             not_retrieved=int(eligible.sum()) - retrieved)
@@ -149,7 +147,7 @@ def analyze_papers(state: RunState) -> dict:
         text = extract_text(pdf_dir / row["Fulltext_File"])
         if len(text.strip()) < 500:
             raise ValueError("No extractable text in the PDF (scanned document?)")
-        paper = an.PaperText(text)
+        paper = an.PaperText(text, pdf_links(pdf_dir / row["Fulltext_File"]))
         passes, notes = [], []
         for i in range(cfg.papers.multi_run_count):
             fb = feedback
@@ -157,23 +155,20 @@ def analyze_papers(state: RunState) -> dict:
                 result = agents["paper_analyzer"].invoke(
                     {"paper_text": text[: cfg.papers.max_text_chars], "feedback": fb},
                     metadata={"eid": eid, "pass": i + 1}).model_dump()
+                an.clean_links(result["datasets"] + result["methods"], paper)
                 problems = an.verbatim_problems(result, paper)
                 if not problems:
                     break
                 fb = (feedback + "\n\n" if feedback else "") + "Fix these problems in your previous answer:\n- " + \
                     "\n- ".join(problems)
             else:
-                notes.append(f"pass {i + 1}: {len(problems)} unverified excerpt(s)/link(s)")
+                notes.append(f"pass {i + 1}: {len(problems)} unverified link(s)")
             passes.append(result)
-        # Kept apart from the masterlist, to see how the passes differ before they are reconciled.
+        # Kept apart from the masterlist, to see how the passes differ before they are merged.
         # A paper analysed again gets a new line; the last line of an EID is its current one.
         with passes_lock, run.analysis_passes_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"eid": eid, "passes": passes}, ensure_ascii=False) + "\n")
-        datasets = an.merge_passes([p["datasets"] for p in passes], "datasets", cfg.papers.min_votes)
-        if cfg.papers.method_merge == "largest_pass":
-            methods = an.largest_pass([p["methods"] for p in passes])
-        else:
-            methods = an.merge_passes([p["methods"] for p in passes], "methods", cfg.papers.min_votes)
+        datasets, methods = an.merge_analyses(passes, cfg.papers.min_votes, cfg.papers.method_merge)
 
         landing = None
         if doi:
@@ -183,6 +178,7 @@ def analyze_papers(state: RunState) -> dict:
                 page = read_page(doi_url, max_chars=cfg.papers.max_text_chars)
                 landing = agents["availability_web_checker"].invoke(
                     {"doi_url": doi_url, "page_text": page}, metadata={"eid": eid}).model_dump()
+                an.clean_links(landing.get("links") or [], paper)
             except Exception as e:  # noqa: BLE001 - the landing page is optional evidence
                 landing = {"error": f"{type(e).__name__}: {e}"[:300]}
         checks = []
@@ -207,8 +203,7 @@ def analyze_papers(state: RunState) -> dict:
 
     eligible = _included(df, run) & _filled(df, "Fulltext_File")
     todo, fps, skipped = select(df, run, "analyze_papers", eligible, ["Fulltext_File", "DOI"], "Methods", rerun)
-    stats = process(run, "analyze_papers", df, todo, fps, work)
-    stats.skipped = skipped
+    stats = process(run, "analyze_papers", df, todo, fps, work, kept=skipped)
     _finish(run, "analyze_papers", stats, analyzed=int((eligible & _filled(df, "Methods")).sum()))
     return {"feedback": remaining}
 
@@ -221,7 +216,11 @@ def research_datasets(state: RunState) -> dict:
     agent = run.agents()["dataset_availability_checker"]
     path = run.dataset_reference_path
     reference: dict[str, dict] = {}
-    if path.exists() and not rerun:
+    if rerun and not run.redo_open("research_datasets"):  # a new redo pass: start from an empty reference
+        run.backup(path)
+        path.write_text("{}", encoding="utf-8")
+        run.open_redo("research_datasets")
+    if path.exists():
         reference = json.loads(path.read_text(encoding="utf-8"))
 
     # Every dataset published by others under its own name is looked up, whatever its links:
@@ -239,7 +238,8 @@ def research_datasets(state: RunState) -> dict:
     missing = [n for k, n in names.items() if k and an.match_reference(n, reference) is None]
     batches = [missing[i:i + 10] for i in range(0, len(missing), 10)]
     failed = 0
-    run.stage_progress("research_datasets", 0, len(missing), unit="datasets")
+    kept = sum(bool(k) for k in names) - len(missing)  # already in the reference
+    run.stage_progress("research_datasets", 0, len(missing), unit="datasets", kept=kept)
     for b, batch in enumerate(batches):
         todo = list(batch)
         for attempt in range(run.config.papers.max_retries_per_paper + 1):
@@ -260,8 +260,10 @@ def research_datasets(state: RunState) -> dict:
             run.tracer.event("warning", stage="research_datasets", message=f"no entry for: {todo}"[:300])
         path.write_text(json.dumps(reference, indent=2, ensure_ascii=False), encoding="utf-8")
         run.stage_progress("research_datasets", min(len(missing), (b + 1) * 10), len(missing), failed=failed,
-                           unit="datasets")
+                           unit="datasets", kept=kept)
         run.check_cancel()
+        if b + 1 < len(batches):
+            run.check_pause()
     if not path.exists():
         path.write_text("{}", encoding="utf-8")
     run.stage_finished("research_datasets", [path], researched=len(missing) - failed, failed=failed,
@@ -302,8 +304,7 @@ def assess_papers(state: RunState) -> dict:
         status = _eff(frame, "Reproducibility_Status")[done].str.strip()
         return {"assessed": int(done.sum()), "by_status": dict(Counter(status))}
 
-    stats = process(run, "assess_papers", df, todo, fps, work, counts=counts)
-    stats.skipped = skipped
+    stats = process(run, "assess_papers", df, todo, fps, work, counts=counts, kept=skipped)
     status = _eff(df, "Reproducibility_Status")[eligible & _filled(df, "Reproducibility_Status")]
     _finish(run, "assess_papers", stats, assessed=int(len(status)), by_status=dict(Counter(status.str.strip())))
     return {"feedback": remaining}

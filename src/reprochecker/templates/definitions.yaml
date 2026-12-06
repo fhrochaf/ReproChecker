@@ -73,27 +73,27 @@ classes:
         evaluated (e.g. accuracy against reference data), not only used; this also holds for a study of a single
         site or landslide. The abstract does not need to name its datasets or report numbers.
       EXCLUDE: >-
-        The main contribution falls under one of the exclusion criteria (1)-(4).
+        The main contribution falls under one of these exclusion criteria:
 
-        (1) Susceptibility, hazard, risk, probability or prediction of where or when landslides may occur,
+        - Susceptibility, hazard, risk, probability or prediction of where or when landslides may occur,
         including nowcasting and early identification of potential (not yet failed) landslides from conditioning
         factors or precursors. A detector or classifier that finds landslides in images is a mapping method even
         when the paper calls its targets "potential" landslides or its output a "prediction".
 
-        (2) Characterisation of landslides: morphology, geomorphology, type, volume, runout, kinematics, spatial
+        - Characterisation of landslides: morphology, geomorphology, type, volume, runout, kinematics, spatial
         distribution, controlling factors, triggers, dating (including estimating when known landslides occurred
         from image time series), precursors, failure mechanisms, and single-site case studies of one named
         landslide; segmentation of the elements or features of known landslides; and papers whose aim is another
         analysis (e.g. building or road damage, runout, deforestation or ecological impact, environmental or
         controlling factors, causes, hazard) and use landslide mapping as an input to it.
 
-        (3) Deformation: identification of active, slow-moving or potential landslides from ground displacement
+        - Deformation: identification of active, slow-moving or potential landslides from ground displacement
         or velocity (InSAR, SBAS, PS, DInSAR, offset tracking, GNSS) by processing, inspecting or thresholding the
         measurements; deformation monitoring or mapping; crack or flow surface detection. A trained detector or
         classifier that maps landslides from InSAR-derived products (phase, phase gradient, coherence) is a
         mapping method and is not excluded here.
 
-        (4) Other: purely manual or visual-interpretation mapping (a manually mapped inventory used only as
+        - Other: purely manual or visual-interpretation mapping (a manually mapped inventory used only as
         reference for evaluating automated methods does not count as manual mapping); inventories without an
         automated method; reviews; comparisons of existing methods, networks, classifiers, sensors or inputs in
         which none of the compared methods is the authors' own (a study that proposes a method or workflow and
@@ -109,24 +109,39 @@ classes:
   dataset_role:
     description: >-
       Every role a dataset plays in this study, one entry per role. INPUT is data the method reads; FIT,
-      VALIDATION and TEST are reference labels. A dataset can hold several roles (a benchmark that bundles images
-      and labels is INPUT, FIT and TEST; an imagery product is INPUT only; an inventory is FIT and/or TEST).
-      UNSURE is used only as the sole role.
+      VALIDATION and TEST are reference labels. A dataset can hold several roles.
     labels:
       INPUT: >-
-        Data the method reads, in training or in application: imagery, elevation models, derived products or
-        environmental variables. Includes imagery used without labels (self-supervised or pseudo-label training by
-        the authors).
+        The data provided to the model as input to generate a prediction or output (imagery, elevation models,
+        derived products or environmental variables.
+        Includes imagery used without labels (self-supervised or pseudo-label training).
       FIT: >-
-        Reference labels used to set the method's parameters: the training labels of a MACHINE_LEARNING or
-        DEEP_LEARNING method (including labels the authors pretrain their own model on), or the labels used to
-        calibrate the thresholds or rule constants of a RULE_BASED method.
-      VALIDATION: Reference labels used to choose between models, epochs, thresholds or settings, not to report the final accuracy.
-      TEST: Reference labels against which the accuracy the paper reports for its method is computed.
+        The data used to train the model and help it learn patterns and relationships.
+      VALIDATION: The data used during training to evaluate and fine-tune the model's performance and settings.
+      TEST: The separate data used after training to assess how well the model performs on unseen data.
       PRETRAINING: >-
         Data that others used to pretrain the weights the method starts from (e.g. a large image collection behind
         a public pretrained encoder). Those weights are part of the base the method builds on.
-      UNSURE: The paper names the dataset as used, but does not say what role it plays.
+      UNSURE: The paper names the dataset as used, but it is not clear what role it plays.
+
+  # Used in: data_need (only MAIN datasets are required).
+  experiment:
+    description: >-
+      Which experiment of the paper a dataset serves. The main experiment is the evaluation the paper presents as
+      the performance of its method: the main accuracy results, with their comparisons and ablations. How the
+      paper frames each experiment decides, not whether the abstract mentions it: a test the paper sets apart as
+      transfer, generalisation or external validation is ADDITIONAL even when the abstract reports it; but when
+      the paper's evaluation is itself built as a transfer test (trained on some areas, tested on others), that
+      test is the main experiment. When the paper presents several areas or benchmarks as equal parts of its
+      evaluation, they all belong to it. A dataset used in the main experiment and in another one is MAIN. When
+      unsure, MAIN.
+    labels:
+      MAIN: Used to build, fit, validate or test the method in the main experiment.
+      ADDITIONAL: >-
+        Used only in an experiment the paper presents as secondary to the main one, after or beside it: a
+        transfer or generalisation test on another area or dataset, an auxiliary or extra dataset, an additional
+        case study, a robustness or sensitivity check, or an application of the trained method after its
+        evaluation.
 
   # Used in: which datasets the dataset researcher looks up (EXTERNAL); the rebuild route of obtainability (STUDY).
   dataset_provenance:
@@ -183,7 +198,7 @@ classes:
       MACHINE_LEARNING: Classical machine learning or statistical classifiers (e.g. random forest, SVM, logistic regression).
       DEEP_LEARNING: Neural networks trained for the task (e.g. CNNs, U-Net, transformers, detection networks).
 
-  # Used in: decision table row 4; only THOROUGH decides.
+  # Used in: decision table rows 4 (THOROUGH) and 5 (PARTIAL).
   method_documentation:
     description: >-
       How well the paper lets a reader rebuild the method's workflow from the paper alone. The elements are:
@@ -305,7 +320,8 @@ classes:
         Its access could not be established: the reference says UNKNOWN, or its only links could not be checked
         (UNCHECKED or BLOCKED) and there is no other route. Not obtainable for now, but not shown to be unavailable.
 
-  # Used in: decision table rows 2 and 4 (identified = LINKED or DOCUMENTED).
+  # Used in: data_need (a LINKED derived dataset replaces its sources); decision table rows 2, 4 and 5
+  # (identified = LINKED or DOCUMENTED).
   identification:
     description: Whether the exact data the paper used is pinned down, so that what a reader obtains is the same data.
     labels:
@@ -331,18 +347,20 @@ classes:
       BASE_ONLY: The own part is not shared, but the base it builds on is named or cited (not used for NEW_CODE).
       NOT_AVAILABLE: The own part is not shared and no base is named. For NEW_CODE, the authors' code is not shared.
 
-  # Used in: decision table rows 1 and 2.
+  # Used in: decision table rows 1, 2 and 5.
   data_need:
     description: >-
-      How far the paper's data can be obtained, from the obtainability of its required datasets: those with an
-      INPUT, FIT, VALIDATION, TEST or UNSURE role (a dataset whose only role is PRETRAINING is not required). An
+      How far the paper's data can be obtained, from the obtainability of its required datasets. A dataset is
+      required when its experiment is MAIN and it has an INPUT, FIT, VALIDATION, TEST or UNSURE role. Not
+      required: a dataset whose experiment is ADDITIONAL, a dataset whose only role is PRETRAINING, and a dataset
+      named in the source of a LINKED dataset that was derived from it (the linked data replaces its sources). An
       UNDETERMINED dataset counts as not obtainable here; its effect on the status is set in reproducibility_status.
     labels:
       COMPLETE: Every required dataset is OBTAINABLE_FREE.
       LIMITED: >-
-        Neither COMPLETE nor INSUFFICIENT: a TEST dataset and every INPUT dataset are obtainable, but some required
-        dataset is OBTAINABLE_PAID or not obtainable.
-      INSUFFICIENT: No TEST dataset is obtainable, or an INPUT dataset is not obtainable.
+        Neither COMPLETE nor INSUFFICIENT: a required TEST dataset and every required INPUT dataset are
+        obtainable, but some required dataset is OBTAINABLE_PAID or not obtainable.
+      INSUFFICIENT: No required TEST dataset is obtainable, or a required INPUT dataset is not obtainable.
 
   # The verdict.
   reproducibility_status:
@@ -363,7 +381,9 @@ classes:
            only role is TEST and, for a RULE_BASED method that is not hybrid, its FIT datasets (a THOROUGH
            rule-based method states its fitted values); and every obtainable required dataset is identified:
            PARTIAL.
-        5. Otherwise: NOT.
+        5. A proposed method is documented PARTIAL, the data need is COMPLETE, and every required dataset is
+           identified: PARTIAL.
+        6. Otherwise: NOT.
       Then, if a dataset is UNDETERMINED and the paper would reach a better status were that dataset
       OBTAINABLE_FREE, the status is UNDETERMINED. Name in the justification the row that applies, how the
       deciding method is documented, how the required datasets are obtained and identified, the data need, and
@@ -374,8 +394,9 @@ classes:
         checked against the reported results (row 2).
       PARTIAL: >-
         The method can be attempted with one gap: data to buy, to identify, or to replace while the fitted
-        parameters are shared (row 3); or a reimplementation from a THOROUGH description (row 4).
-      NOT: No route to attempt the method is open (rows 1 and 5).
+        parameters are shared (row 3); a reimplementation from a THOROUGH description (row 4); or a
+        reimplementation that fills in what a PARTIAL description leaves out, on free and identified data (row 5).
+      NOT: No route to attempt the method is open (rows 1 and 6).
       UNDETERMINED: The status depends on a dataset whose access could not be established; to be reviewed.
 
 schemas:
@@ -394,10 +415,12 @@ schemas:
       that appear only in the introduction or related work.
     fields:
       name: {type: str, description: "The dataset's name exactly as the paper gives it (sensor and product level, inventory or benchmark name, e.g. 'Sentinel-2 Level-1C' rather than 'Sentinel-2' when the paper says so). For a named product, catalogue or benchmark, the name is that name only, without the study area, dates or contents (e.g. 'Bijie Landslide Dataset', not 'Bijie dataset: TripleSat imagery and boundaries'); add its acronym in parentheses if the paper gives one. Use the authors' own name for an inventory they created if they gave one. If the paper gives no name, write a descriptive one from its content, area and date or sensor (e.g. 'Landslide polygons, <area> <year>, from Sentinel-2'). Never a bare category such as 'satellite imagery' or 'a landslide inventory'."}
+      usage: {type: str, description: "One line (max ~20 words): what the paper uses this dataset for and in which experiment. Only its use; its origin and access are told by other fields."}
       roles: {type: "list[dataset_role]"}
+      experiment: {type: experiment}
       provenance: {type: dataset_provenance}
       documentation: {type: dataset_documentation}
-      source: {type: str, optional: true, description: "The provider or organisation named for the dataset; the authors if they created it, and for data they derived from another dataset also that dataset's name exactly as in this analysis (e.g. 'the authors, from Bijie Landslide Dataset'); null if none is named."}
+      source: {type: str, optional: true, description: "The provider or organisation named for the dataset; the authors if they created it, and for data they derived from another dataset also that dataset's name exactly as in this analysis (e.g. 'the authors, from Bijie Landslide Dataset'); other authors, if the dataset is referenced from another publication; null if none is named."}
       link: {type: str, optional: true, description: "The exact retrieval URL as printed in the paper, otherwise null. Never construct or guess a URL."}
 
   Method:
@@ -408,6 +431,7 @@ schemas:
       entries.
     fields:
       name: {type: str, description: "The method's name exactly as the paper states it. Never a category such as 'deep learning model'. If the paper names none, use a short descriptive name built from its components."}
+      usage: {type: str, description: "One line (max ~20 words): what the study does with this method (the task, data or experiment it is applied to) and, for a variant, what sets it apart. The workflow steps go in summary."}
       implementation_origin: {type: implementation_origin}
       documentation: {type: method_documentation}
       approach: {type: method_approach}
@@ -490,7 +514,7 @@ schemas:
       name: {type: str, description: "The dataset's name exactly as in the analysis. This is the key."}
       obtainability: {type: obtainability}
       identification: {type: identification}
-      reason: {type: str, description: "One sentence: the link or source that decides it, and why."}
+      availability_reason: {type: str, description: "One sentence on obtainability and identification: the link or source that decides them, and why."}
 
   MethodAssessment:
     description: >-
@@ -500,7 +524,7 @@ schemas:
     fields:
       name: {type: str, description: "The method's name exactly as in the analysis. This is the key."}
       implementation: {type: implementation_availability}
-      reason: {type: str, description: "One or two sentences: the links checked, their access and relevance, and why the implementation is or is not available."}
+      availability_reason: {type: str, description: "One or two sentences on implementation availability: the links checked, their access and relevance, and why the implementation is or is not available."}
 
   ReproducibilityVerdict:
     description: >-

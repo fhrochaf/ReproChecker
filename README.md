@@ -50,7 +50,7 @@ The pipeline is **domain-neutral**. What counts as a dataset, a method or a repr
 
 ### Paper Analysis
 - **Abstract screening** with a reason for all the inclusion or exclusion.
-- **Multi-pass extraction** of datasets and methods, reconciled by vote, with quotes verified against the full text.
+- **Multi-pass extraction** of datasets and methods, merged by vote, with each reported link checked against the full text.
 - **Link checking**: landing pages, code repositories and data links are resolved and inspected.
 - **Dataset availability research**: web search for how each external dataset can be obtained (free, paid, not obtainable).
 
@@ -143,7 +143,7 @@ uv run reprochecker rerun my_run -f "also include Y"
 
 ## 🧭 The Pipeline
 
-![ReproChecker pipeline](reprochecker_pipeline.png)
+![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
 
 | # | Stage | What it does |
 |---|---|---|
@@ -151,7 +151,7 @@ uv run reprochecker rerun my_run -f "also include Y"
 | 2 | `scopus_search` | Retrieves all records via the Scopus Search API into the masterlist, `scopus_search.csv` |
 | 3 | `screen_abstracts` | An agent decides from each abstract whether the paper is in scope, with a reason |
 | 4 | `acquire_fulltext` | Finds each included paper's full text in your publications directory, or downloads it |
-| 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods; links are resolved and inspected |
+| 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods, which are merged by vote; links are cleaned of PDF text damage, resolved and inspected |
 | 6 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus) |
 | 7 | `assess_papers` | Classifies each paper using the definitions of the reproducibility classes |
 | 8 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
@@ -163,6 +163,33 @@ Each stage is followed by a **review gate**. At a gate you can:
 - **Abort** the run.
 
 A finished or stopped run can be run again from any stage. Later stages are reset, and per-paper stages skip unchanged papers unless you ask to redo each paper. Gates can be switched off to run end to end.
+
+### Per-Paper Reports
+
+The export writes one JSON file per included paper into `06_assessment`. Each dataset and method starts with its `name` and `usage` (one line on how the paper uses it), followed by what the analysis recorded and how it was assessed. `availability_reason` explains only the assessment: why a dataset is or is not obtainable and identified, or why a method's implementation is or is not available. The reasons for the overall status are in `reproducibility_assessment`.
+
+### Merging the Analysis Passes
+
+Each paper is analysed several times (`papers.multi_run_count`), and the passes are merged without a further model call. `analysis_passes.jsonl` holds each pass's own output.
+
+- Entries with similar names are merged and kept if `papers.min_votes` passes report them.
+- If the vote leaves no dataset, or no method, although passes listed some, those of the pass with the most links are taken, and among equals those of the pass with the most entries.
+- With `papers.method_merge: largest_pass`, the methods are not voted on: the pass that lists the most methods is kept.
+
+### Pausing and Resuming
+
+**Pause** (or `reprochecker pause <run>`) stops a run inside a stage without losing work. No new papers are started, those in progress are finished and saved, and **Resume** (or `reprochecker run <run>`) processes only what is left. This also holds when the stage was being rerun or redoing every paper.
+
+| Stage running | When the pause takes effect |
+|---|---|
+| `screen_abstracts`, `acquire_fulltext`, `analyze_papers`, `assess_papers` | When the papers in progress are finished |
+| `research_datasets` | When the current batch of datasets is finished |
+
+No pause is offered during `build_query` and `scopus_search`: an interrupted search starts over.
+
+**Cancel** stops sooner and drops the papers in progress; **Continue** resumes from the last saved results. **Run again from** is different: it starts a new pass from the chosen stage.
+
+While a run is paused you can edit its files and configuration. Changes apply to the work still to be done; results already saved in an unfinished pass are not redone. On resume, papers flagged as failed are tried again, as are papers whose full text was not found.
 
 ## 🖥 Web Interface
 
@@ -181,7 +208,7 @@ From the interface you can:
 - create runs from a description or from your own Scopus query, optionally in another directory and with your own study files;
 - follow progress live, with an optional desktop notification when a review is needed;
 - review each stage's outputs and approve, rerun with feedback, or abort;
-- cancel and continue a run, or run it again from any stage;
+- pause and resume a run, cancel it, or run it again from any stage;
 - read per-paper reports with the assigned classes;
 - edit the study files and the run configuration;
 - see token usage and the event trace.
@@ -199,7 +226,8 @@ The study files can be edited as forms, without touching YAML.
 | `reprochecker abort <run>` | Stop the run at the pending review |
 | `reprochecker run <run>` | Start or continue a run until the next review gate |
 | `reprochecker restart <run>` | Run a run again from a stage (also a finished one) |
-| `reprochecker cancel <run>` | Stop at the next safe point |
+| `reprochecker pause <run>` | Finish and save the work in progress, then stop; `run` resumes |
+| `reprochecker cancel <run>` | Stop at the next safe point, dropping the work in progress |
 | `reprochecker config <run> --set key=value` | Change the run configuration |
 | `reprochecker usage <run>` | Token usage per agent and model |
 | `reprochecker list` | List runs |
@@ -268,8 +296,8 @@ Three files define a study. Defaults are copied from `src/reprochecker/templates
 
 | File | Contents |
 |---|---|
-| `definitions.yaml` | `study`: topic, inclusion and exclusion criteria, what counts as reference data. `classes`: label set with a definition per label (dataset roles, link access, obtainability, implementation availability, reproducibility status and its decision table). `schemas`: the agents' structured outputs, built into Pydantic models at load time |
-| `domain_reference.md` | Background knowledge for the agents that need it (query builder, abstract screener, paper analyzer) |
+| `definitions.yaml` | `study`: topic, inclusion and exclusion criteria, what counts as reference data. `classes`: label set with a definition per label (dataset roles and experiment, link access, obtainability, implementation availability, reproducibility status and its decision table). `schemas`: the agents' structured outputs, built into Pydantic models at load time |
+| `domain_reference.md` | Background knowledge for the agents that need it (abstract screener, paper analyzer) |
 | `agents.yaml` | Domain-neutral prompts that pull in `{study.*}`, `{classes.*}` and output schemas from the definitions, plus a model per agent |
 
 All three are validated when a run is created, before any LLM call. They can be passed with `--definitions`, `--agents` and `--domain-reference`, or edited per run in the web interface (**Study files**). What the pipeline relies on (core fields, label sets used by the outputs, study texts used by the prompts) is locked and marked as such.
@@ -290,20 +318,11 @@ ReproChecker/
 │   ├── stages/             # Scopus search, full text, paper analysis
 │   ├── templates/          # default study files
 │   └── web/                # local web interface (FastAPI + htmx)
-├── tests/                  # offline test suite
-├── docs/                   # design notes and images
+├── docs/                   # images
 ├── scripts/                # sampling helpers for manual checks
 ├── runs/                   # run directories (default location)
 └── pyproject.toml
 ```
-
-## 🛠 Development
-
-```bash
-uv run pytest
-```
-
-The tests run offline: Scopus is mocked and the LLM agents are faked.
 
 ## 📄 License
 

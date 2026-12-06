@@ -195,7 +195,10 @@ class Agent:
             if factory is None:
                 raise NotImplementedError(f"Tool '{t}' is not implemented yet (agent {self.name}).")
             tools.append(factory())
-        agent = create_agent(self.llm, tools, system_prompt=self.system_prompt, response_format=self.output_model)
+        # checkpointer=False: without it the agent saves into the pipeline's checkpoint, and a resumed
+        # stage gets the saved state of an earlier call back instead of an answer to this one.
+        agent = create_agent(self.llm, tools, system_prompt=self.system_prompt, response_format=self.output_model,
+                             checkpointer=False)
         result = agent.invoke({"messages": messages[1:]}, config=run_config)
         return result["structured_response"]
 

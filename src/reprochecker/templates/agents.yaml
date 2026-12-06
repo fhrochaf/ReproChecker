@@ -34,7 +34,7 @@ version: 1
 agents:
 
   query_builder:
-    domain_reference: true
+    domain_reference: false
     system_prompt: |
       Task: write a Scopus advanced-search query for a systematic literature
       review on {study.topic}.
@@ -114,12 +114,22 @@ agents:
       1. Catalog: scan the full paper and list every distinct dataset the
          method uses: {study.reference_data}, and every other input, such as
          {study.input_data_examples}.
-      2. Availability sweep: independently search the ENTIRE paper for
+      2. Experiments: find the main experiment, the evaluation the paper
+         presents as its method's performance (the main accuracy results).
+         Then look for experiments the paper sets apart from it, by their
+         section titles and wording: transfer or generalisation to other
+         areas, external validation, auxiliary or additional datasets,
+         extra case studies, robustness checks, or applying the trained
+         method after its evaluation. Give each dataset its experiment from
+         where it is used: MAIN if it is used in the main experiment at
+         all, ADDITIONAL only if it is used solely in such a set-apart
+         experiment.
+      3. Availability sweep: independently search the ENTIRE paper for
          retrieval links and access statements, including "Data
          Availability", "Data and Resources", footnotes, acknowledgements and
          supplementary material, regardless of whether they sit near the
          dataset's name.
-      3. Match each dataset to any link/source found in step 2.
+      4. Match each dataset to any link/source found in step 3.
 
       Rules:
       - Use the dataset's actual name as given, never a generic category.
@@ -146,15 +156,15 @@ agents:
       PART B - Method
 
       Steps:
-      4. Anchor: from the abstract, introduction and conclusion, identify the
+      5. Anchor: from the abstract, introduction and conclusion, identify the
          method(s) whose results the paper reports as its contribution. If
          the paper applies or transfers a published method to new data and
          has no method of its own, that method is its method.
-      5. Classify how each method was implemented (implementation_origin).
-      6. Classify each method's approach by the component that makes the
+      6. Classify how each method was implemented (implementation_origin).
+      7. Classify each method's approach by the component that makes the
          final decision, and set hybrid if more than one approach is
          substantive.
-      7. Availability sweep: independently search the ENTIRE paper for links
+      8. Availability sweep: independently search the ENTIRE paper for links
          and access statements for each method's implementation ("Code
          Availability", footnotes, supplementary material).
 
@@ -378,8 +388,10 @@ agents:
          its implementation can be obtained (MethodAssessment), as the
          implementation_availability labels define it for its origin. Link
          checks whose provides names the method count for it.
-      3. Data need: decide data_need from the roles of the datasets and
-         their obtainability, as its labels define it.
+      3. Data need: decide which datasets are required, from their
+         experiment, roles and sources in the analysis and their
+         identification, and then data_need from the obtainability of the
+         required datasets, as its labels define it.
       4. Status: apply the decision table in the reproducibility_status
          field, to the method assessments, the documentation of the methods
          in the analysis, the obtainability and identification of each

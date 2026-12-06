@@ -138,7 +138,7 @@ legend { font: 400 17px var(--serif); padding: 0 6px; text-transform: capitalize
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .chip.done, .chip.completed { background: var(--teal-soft); color: var(--teal); }
 .chip.running { background: var(--blue-soft); color: var(--blue); }
-.chip.review { background: var(--review-soft); color: var(--review); }
+.chip.review, .chip.paused { background: var(--review-soft); color: var(--review); }
 .chip.failed, .chip.aborted, .chip.cancelled { background: var(--bad-soft); color: var(--bad); }
 .chip.created, .chip.pending, .chip.stopped { color: var(--muted); }
 .tag { font: 600 11px/1 var(--sans); color: var(--muted); border: 1px solid var(--rule-strong); border-radius: 999px; padding: 3px 7px; vertical-align: 2px; margin-left: 6px; }
@@ -188,6 +188,8 @@ details.switcher > summary::before, details.switcher[open] > summary::before { c
 .stop.review .dot { border-color: var(--review); background: var(--review-soft); }
 .stop.review .dot::after { content: ""; width: 6px; height: 8px; border-left: 2px solid var(--review); border-right: 2px solid var(--review); }
 .stop.review .label, .stop.review .sub { color: var(--review); font-weight: 600; }
+.stop.paused .dot { border-color: var(--review); background: var(--review-soft); }
+.stop.paused .label, .stop.paused .sub { color: var(--review); font-weight: 600; }
 .stop.failed .dot, .stop.cancelled .dot, .stop.interrupted .dot { border-color: var(--bad); background: var(--bad-soft); }
 .stop.failed .label, .stop.cancelled .label, .stop.interrupted .label { color: var(--bad); }
 @container (max-width: 640px) {
@@ -256,7 +258,7 @@ details.switcher > summary::before, details.switcher[open] > summary::before { c
 .timeline .tick { width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; background: var(--rule-strong); }
 .timeline .done .tick { background: var(--teal); }
 .timeline .running .tick { background: var(--blue); }
-.timeline .review .tick { background: var(--review); }
+.timeline .review .tick, .timeline .paused .tick { background: var(--review); }
 .timeline .failed .tick, .timeline .cancelled .tick { background: var(--bad); }
 .timeline .name { font: 500 15px/1.3 var(--sans); }
 .timeline :target { background: var(--blue-soft); }
@@ -302,7 +304,7 @@ details[open] > summary::before { content: "▾ "; }
 .mini i { flex: 1; height: 3px; background: var(--rule); }
 .mini i.done { background: var(--teal); }
 .mini i.running { background: var(--blue); }
-.mini i.review { background: var(--review); }
+.mini i.review, .mini i.paused { background: var(--review); }
 .mini i.failed, .mini i.cancelled { background: var(--bad); }
 .empty { padding: 22px 0; color: var(--muted); font-size: 15px; }
 #new > .panel { margin-top: 0; }

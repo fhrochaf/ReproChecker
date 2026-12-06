@@ -6,14 +6,19 @@
     <div class="row" style="justify-content:space-between;margin-bottom:6px">
       <div class="row">
         <span class="chip {{ run.state_class }}">{{ run.state_label }}</span>
-        {% if run.cancel_requested and run.active %}<span class="muted small">stopping after the current step…</span>{% endif %}
+        {% if run.cancel_requested and run.active %}<span class="muted small">stopping after the current step…</span>
+        {% elif run.pause_requested and run.active %}<span class="muted small">pausing: finishing and saving the work in progress…</span>
+        {% elif run.status == "paused" and not run.active %}<span class="muted small">Resume continues where the run stopped.</span>{% endif %}
       </div>
       <div class="row">
         {% if run.active %}
+          {% if run.can_pause %}
+          <form method="post" action="/runs/{{ name }}/pause"><button class="ghost" type="submit">Pause</button></form>
+          {% endif %}
           <form method="post" action="/runs/{{ name }}/cancel"><button class="ghost danger" type="submit">Cancel</button></form>
         {% elif not run.pending_gate and not run.finished %}
           <form method="post" action="/runs/{{ name }}/advance"><button id="do-continue" class="primary" type="submit">
-            {{ "Start" if run.status == "created" else "Continue" }}</button></form>
+            {{ "Start" if run.status == "created" else "Resume" if run.status == "paused" else "Continue" }}</button></form>
         {% endif %}
       </div>
     </div>
@@ -81,7 +86,7 @@
           <div>
             <div class="name">{{ p.label }}</div>
             {% if p.progress %}
-              <div class="small"><span data-count="{{ p.progress.done }}" data-key="progress-{{ p.key }}">{{ p.progress.done }}</span>{% if p.progress.total %} of {{ "{:,}".format(p.progress.total) }}{% endif %} {{ p.progress.unit }}{% if p.progress.failed %}, {{ p.progress.failed }} failed{% endif %}</div>
+              <div class="small"><span data-count="{{ p.progress.done }}" data-key="progress-{{ p.key }}">{{ p.progress.done }}</span>{% if p.progress.total %} of {{ "{:,}".format(p.progress.total) }}{% endif %} {{ p.progress.unit }}{% if p.progress.failed %}, {{ p.progress.failed }} failed{% endif %}{% if p.progress.kept %} <span class="muted">· {{ "{:,}".format(p.progress.kept) }} done earlier</span>{% endif %}</div>
               {% if p.progress.total %}<div class="progress"><div style="width: {{ p.progress.pct }}%"></div></div>{% endif %}
             {% elif p.summary %}<div class="small muted">{{ p.summary }}</div>{% endif %}
             {% if p.outputs %}<div class="small">{% for o in p.outputs %}<a href="/runs/{{ name }}/file?path={{ o | urlencode }}">{{ o | file_label }}</a>{{ " · " if not loop.last }}{% endfor %}</div>{% endif %}

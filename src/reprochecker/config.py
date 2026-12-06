@@ -75,16 +75,16 @@ class ScopusConfig(BaseModel):
 
 
 class PaperConfig(BaseModel):
-    multi_run_count: int = Field(3, ge=1, description="Independent analysis passes per paper, reconciled by vote.")
+    multi_run_count: int = Field(3, ge=1, description="Independent analysis passes per paper, merged by vote.")
     max_retries_per_paper: int = Field(
         3, ge=0, description="Retries per paper per stage before it's flagged FAILED in scopus_search.csv."
     )
     min_votes: int = Field(2, ge=1, description="Passes that must report a dataset/method for it to be kept (capped at the number of passes).")
     method_merge: Literal["votes", "largest_pass"] = Field(
-        "votes", description="How the passes' methods are reconciled: by vote (min_votes), or by keeping the pass "
-        "that lists the most methods. Datasets are always reconciled by vote.")
-    verbatim_max_retries: int = Field(3, ge=0, description="Re-asks when quoted excerpts aren't found in the PDF.")
-    verbatim_min_score: int = Field(80, ge=0, le=100, description="Fuzzy score (0-100) an excerpt needs to count as found in the PDF.")
+        "votes", description="How the passes' methods are merged: by vote (min_votes), or by keeping the pass "
+        "that lists the most methods. Datasets are always merged by vote.")
+    verbatim_max_retries: int = Field(3, ge=0, description="Re-asks when a reported link isn't found in the full text.")
+    verbatim_min_score: int = Field(80, ge=0, le=100, description="Not used by the current analysis, which checks reported links only.")
     concurrency: int = Field(4, ge=1, description="Papers processed in parallel.")
     max_text_chars: int = Field(400_000, ge=10_000, description="Full text sent to the paper analyzer is cut at this length.")
 

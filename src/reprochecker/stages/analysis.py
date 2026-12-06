@@ -1,8 +1,9 @@
-"""Per-paper analysis helpers: excerpt verification, merging passes, link checks."""
+"""Per-paper analysis helpers: link verification, merging passes, link checks."""
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 from urllib.parse import urlparse
 
@@ -14,6 +15,10 @@ from ..tools import fetch_page
 DATASET_MATCH = 75   # token_set_ratio on names without citations
 METHOD_MATCH = 92    # ratio on full names: keeps variants ("U-Net (RGB)" vs "U-Net (RGB+DEM)") apart
 URL_RE = re.compile(r"https?://[^\s)\]>\"']+")
+# A scheme as PDF text may give it, with spaces between any of its characters ("h t t p s : / /").
+SCHEME_RE = re.compile(r"h\s*t\s*t\s*p\s*(?:s\s*)?:\s*/\s*/", re.I)
+URL_END_RE = re.compile(r"[;,]\s|\s\(|[<>\"\u201c\u201d]|\s(?:and|or|accessed|retrieved)\s", re.I)   # where text follows a URL
+BARE_URL_RE = re.compile(r"(?:www\.(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?|(?:[\w-]+\.)+github\.io(?:/\S*)?)", re.I)
 
 
 # ---------------------------------------------------------------- text normalisation
@@ -25,18 +30,65 @@ def _norm_text(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+def _plain(s: str) -> str:
+    """Ligatures and other compatibility characters spelled out; invisible characters removed."""
+    return re.sub(r"[\u00ad\u200b-\u200d\u2060\ufeff]", "", unicodedata.normalize("NFKC", s))
+
+
+def _skeleton(url: str) -> str:
+    """Only the letters and digits of an address, to recognise it however its text was damaged."""
+    url = re.sub(r"^https?://(www\.)?", "", re.sub(r"\s+", "", _plain(url).lower()))
+    return "".join(c for c in unicodedata.normalize("NFKD", url) if c.isalnum())    # accents drop out
+
+
+def clean_link(link: str, targets: list[str] | None = None) -> str:
+    """A link field as usable addresses (several are joined with "; "); other text is returned unchanged.
+
+    PDF text puts spaces and line breaks inside addresses and writes ligatures for letters. `targets` are
+    the addresses behind the PDF's hyperlinks: one with the same letters and digits is taken instead,
+    which also restores characters the text extraction got wrong.
+    """
+    text = _plain(link or "").replace("\\", "").strip()
+    starts = [m.start() for m in SCHEME_RE.finditer(text)]
+    urls = []
+    for a, b in zip(starts, [*starts[1:], len(text)]):
+        url = re.sub(r"\s+", "", URL_END_RE.split(text[a:b])[0])
+        urls.append(url)
+    if not starts:
+        compact = re.sub(r"\s+", "", text)
+        if not BARE_URL_RE.fullmatch(compact):
+            return text
+        urls = ["https://" + compact]
+    known = {_skeleton(t): t.strip() for t in targets or [] if SCHEME_RE.match(t.strip())}
+    out = []
+    for url in urls:
+        url = url.rstrip(".,;")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1].rstrip(".,;")
+        out.append(known.get(_skeleton(url), url))
+    return "; ".join(dict.fromkeys(out))
+
+
+def clean_links(entries: list[dict], text: "PaperText") -> None:
+    """Clean the link of every entry, in place."""
+    for e in entries:
+        if e.get("link"):
+            e["link"] = clean_link(e["link"], text.targets)
+
+
 def _norm_url(u: str) -> str:
-    u = re.sub(r"^https?://(www\.)?", "", u.strip().lower())
+    u = re.sub(r"^https?://(www\.)?", "", _plain(u).strip().lower())
     return re.sub(r"\s+", "", u).rstrip("/.")
 
 
 class PaperText:
     """The extracted full text, prepared for excerpt and link lookups."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, targets: list[str] | None = None):
         self.raw = text
+        self.targets = targets or []        # addresses behind the PDF's hyperlinks
         self.norm = _norm_text(text)
-        self.compact = re.sub(r"\s+", "", text.lower())
+        self.compact = re.sub(r"\s+", "", _plain(text).lower())
 
     def has_excerpt(self, excerpt: str, min_score: int) -> bool:
         parts = [p for p in re.split(r"\.\.\.|…", excerpt) if len(p.strip()) >= 12]
@@ -45,7 +97,11 @@ class PaperText:
         return all(fuzz.partial_ratio(_norm_text(p), self.norm) >= min_score for p in parts)
 
     def has_link(self, link: str) -> bool:
-        return _norm_url(link) in self.compact.replace("https://", "").replace("http://", "").replace("www.", "")
+        """Every address of the link is printed in the text or behind one of the PDF's hyperlinks."""
+        printed = self.compact.replace("https://", "").replace("http://", "").replace("www.", "")
+        behind = {_skeleton(t) for t in self.targets}
+        urls = [u.rstrip(".,;") for u in URL_RE.findall(link)] or [link]
+        return all(_norm_url(u) in printed or _skeleton(u) in behind for u in urls)
 
 
 def verbatim_problems(analysis: dict, text: PaperText) -> list[str]:
@@ -113,6 +169,22 @@ def largest_pass(passes: list[list[dict]]) -> list[dict]:
                         e[field] = other[field]
         out.append(e)
     return out
+
+
+def fullest_pass(passes: list[list[dict]]) -> list[dict]:
+    """The entries of the pass with the most links; among equals, of the pass with the most entries."""
+    return list(max(passes, key=lambda p: (sum(_completeness(e)[0] for e in p), len(p)), default=[]))
+
+
+def merge_analyses(passes: list[dict], min_votes: int, method_merge: str) -> tuple[list[dict], list[dict]]:
+    """The datasets and methods of the passes, each merged by vote.
+
+    Where the vote leaves none although passes listed some, those of the fullest pass are taken.
+    """
+    datasets, methods = ([p[kind] for p in passes] for kind in ("datasets", "methods"))
+    return (merge_passes(datasets, "datasets", min_votes) or fullest_pass(datasets),
+            largest_pass(methods) if method_merge == "largest_pass"
+            else merge_passes(methods, "methods", min_votes) or fullest_pass(methods))
 
 
 # ---------------------------------------------------------------- links

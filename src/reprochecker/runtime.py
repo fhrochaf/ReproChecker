@@ -3,10 +3,11 @@
 Neither front-end touches the graph directly; they call these functions:
 
     run = create_run("request...", name=..., query=None, config=RunConfig(...))
-    status = advance(run)                    # start, or continue after a crash
+    status = advance(run)                    # start, or resume after a pause, cancel or crash
     status = decide(run, "approve")          # answer the pending gate
     status = decide(run, "rerun", "narrow to optical imagery")
     status = get_status(run)
+    pause(run)                               # from another process: stop, keeping the work done
 
 Each call opens the run's SQLite checkpoint, invokes the graph until it
 finishes or reaches a gate, and closes it again, so a run can be continued
@@ -29,7 +30,7 @@ from langgraph.types import Command
 
 from .config import STAGES, RunConfig
 from .graph import build_graph
-from .runs import Run, RunCancelled
+from .runs import Run, RunCancelled, RunPaused
 
 load_dotenv()
 
@@ -97,23 +98,30 @@ def _invoke(run: Run, payload) -> RunStatus:
         try:
             graph.invoke(payload, _thread(run))
         except RunCancelled:
-            _record_cancel(run)
+            _record_stop(run, "cancelled")
+        except RunPaused:
+            _record_stop(run, "paused")
         except Exception as e:
             _record_failure(run, e)
             raise
         finally:
-            run.clear_cancel()
+            _clear_requests(run)
         return _status(run, graph)
 
 
-def _record_cancel(run: Run) -> None:
+def _clear_requests(run: Run) -> None:
+    run.clear_cancel()
+    run.clear_pause()
+
+
+def _record_stop(run: Run, status: str) -> None:
     def fn(m):
-        m["status"] = "cancelled"
+        m["status"] = status
         for s in m["stages"].values():
             if s["status"] == "running":
-                s["status"] = "cancelled"
+                s["status"] = status
     run.update_manifest(fn)
-    run.tracer.event("run_cancelled")
+    run.tracer.event(f"run_{status}")
 
 
 def _record_failure(run: Run, e: Exception) -> None:
@@ -127,9 +135,9 @@ def _record_failure(run: Run, e: Exception) -> None:
 
 
 def advance(run: Run) -> RunStatus:
-    """Start the run, or continue it from its last checkpoint (after a crash or a cancel)."""
+    """Start the run, or continue it from its last checkpoint (after a pause, a cancel or a crash)."""
     with run.lock():
-        run.clear_cancel()
+        _clear_requests(run)
         with SqliteSaver.from_conn_string(str(run.checkpoint_path)) as saver:
             graph = build_graph(checkpointer=saver)
             snap = graph.get_state(_thread(run))
@@ -164,7 +172,7 @@ def _first_pending_stage(run: Run) -> str | None:
 def decide(run: Run, action: str, feedback: str | None = None) -> RunStatus:
     """Answer the pending gate and continue until the next gate or the end."""
     with run.lock():
-        run.clear_cancel()
+        _clear_requests(run)
         status = get_status(run)
         if not status.pending_gate:
             raise RuntimeError(f"Run '{status.name}' is not waiting at a gate (status: {status.status}).")
@@ -180,7 +188,7 @@ def restart(run: Run, stage: str, redo_all: bool = False) -> RunStatus:
     if stage not in STAGES:
         raise ValueError(f"Unknown stage {stage!r}")
     with run.lock():
-        run.clear_cancel()
+        _clear_requests(run)
         later = STAGES[STAGES.index(stage):]
 
         def fn(m):
@@ -195,8 +203,15 @@ def restart(run: Run, stage: str, redo_all: bool = False) -> RunStatus:
         return _invoke(run, payload)
 
 
+def pause(run: Run) -> None:
+    """Ask the running stage to finish the work in progress, save it and stop. `advance` resumes."""
+    run.request_pause()
+    run.tracer.event("pause_requested")
+
+
 def cancel(run: Run) -> None:
-    """Ask the running stage to stop at its next safe point. `advance` continues from there."""
+    """Ask the running stage to stop at its next safe point, dropping the work in progress.
+    `advance` continues from the last saved results."""
     run.request_cancel()
     run.tracer.event("cancel_requested")
 
@@ -219,6 +234,7 @@ def overview(run: Run) -> dict[str, Any]:
         "gates": m["gates"],
         "created_at": m["created_at"],
         "cancel_requested": run.cancel_requested,
+        "pause_requested": run.pause_requested,
     }
 
 

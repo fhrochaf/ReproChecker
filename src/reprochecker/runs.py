@@ -56,6 +56,10 @@ class RunCancelled(RuntimeError):
     """A cancel was requested; the current stage stopped at a safe point."""
 
 
+class RunPaused(RuntimeError):
+    """A pause was requested; the work in progress was finished and saved."""
+
+
 def _retry_io(fn, attempts: int = 20, delay: float = 0.05):
     # Windows refuses to replace/read a file another process has open for a moment.
     for i in range(attempts):
@@ -405,9 +409,39 @@ class Run:
         if self._cancel_flag.exists():
             raise RunCancelled(f"Cancelled: {self.root.name}")
 
+    @property
+    def _pause_flag(self) -> Path:
+        return self._state_dir / "pause_requested"
+
+    def request_pause(self) -> None:
+        self._pause_flag.write_text(_now(), encoding="utf-8")
+
+    @property
+    def pause_requested(self) -> bool:
+        return self._pause_flag.exists()
+
+    def clear_pause(self) -> None:
+        self._pause_flag.unlink(missing_ok=True)
+
+    def check_pause(self) -> None:
+        """Called by stages once the work in progress is saved and more remains."""
+        if self.pause_requested:
+            raise RunPaused(f"Paused: {self.root.name}")
+
+    # ---- redo passes (a pass that processes everything again, and may be paused halfway)
+    def redo_open(self, stage: str) -> bool:
+        """A redo pass of `stage` has started and not finished: continuing it keeps what it has done."""
+        return bool(self.manifest["stages"][stage].get("redo_open"))
+
+    def open_redo(self, stage: str) -> None:
+        """Call after discarding the stage's earlier progress. `stage_finished` closes the pass."""
+        self.update_manifest(lambda m: m["stages"][stage].__setitem__("redo_open", True))
+
     def stage_progress(self, stage: str, done: int, total: int | None = None, failed: int = 0,
-                       unit: str = "items", counts: dict | None = None) -> None:
+                       unit: str = "items", counts: dict | None = None, kept: int = 0) -> None:
         progress = {"done": done, "total": total, "failed": failed, "unit": unit, "updated_at": _now()}
+        if kept:
+            progress["kept"] = kept  # results already there, which this pass does not redo
         if counts is not None:
             progress["counts"] = counts  # the stage's figures so far, shown while it runs
         self.update_manifest(lambda m: m["stages"][stage].__setitem__("progress", progress))
@@ -427,6 +461,8 @@ class Run:
         self.update_manifest(lambda m: m.__setitem__("status", status))
 
     def stage_started(self, stage: str) -> None:
+        self.check_pause()  # a pause requested between stages: do not begin the next one
+
         def fn(m):
             m["stages"][stage].update(status="running", started_at=_now())
             m["stages"][stage].pop("progress", None)
@@ -440,6 +476,7 @@ class Run:
 
         def fn(m):
             m["stages"][stage].update(status="done", finished_at=_now(), outputs=hashes, **extra)
+            m["stages"][stage].pop("redo_open", None)
         self.update_manifest(fn)
         self.tracer.event("stage_end", stage=stage, outputs=hashes, **extra)
 

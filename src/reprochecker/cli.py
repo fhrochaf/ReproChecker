@@ -7,6 +7,7 @@
     reprochecker run my_run                  # continue after a crash
     reprochecker config my_run --set scopus.max_results=50 --set end_to_end=true
     reprochecker usage my_run
+    reprochecker pause my_run                # finish the work in progress and stop (resume with `run`)
     reprochecker cancel my_run               # stop the running stage at its next safe point
     reprochecker ui                          # local web interface
 """
@@ -93,7 +94,7 @@ def new(
 
 @app.command("run")
 def run_(run: str, runs_dir: Optional[Path] = RunsDir):
-    """Start or continue a run until the next review gate."""
+    """Start, resume or continue a run until the next review gate."""
     _print_status(_guard(runtime.advance, _open(run, runs_dir)))
 
 
@@ -135,8 +136,15 @@ def restart(run: str, stage: str = typer.Option(..., "--from", help="Stage to ru
 
 
 @app.command()
+def pause(run: str, runs_dir: Optional[Path] = RunsDir):
+    """Finish and save the work in progress, then stop (resume with `run`)."""
+    runtime.pause(_open(run, runs_dir))
+    typer.echo("Pause requested.")
+
+
+@app.command()
 def cancel(run: str, runs_dir: Optional[Path] = RunsDir):
-    """Stop the running stage at its next safe point (continue later with `run`)."""
+    """Stop the running stage at its next safe point, dropping the work in progress."""
     runtime.cancel(_open(run, runs_dir))
     typer.echo("Cancel requested.")
 

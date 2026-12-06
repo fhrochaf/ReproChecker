@@ -108,6 +108,7 @@ def create_app(runs_dir: Path | None = None, inline: bool = False, directory_pic
         ov["pipeline"] = view.pipeline(ov, {s: cfg.gate_mode(s) for s in STAGES})
         ov["pipeline_index"] = {p["key"]: p["index"] for p in ov["pipeline"]}
         ov["done_count"] = sum(p["state"] == "done" for p in ov["pipeline"])
+        ov["can_pause"] = view.can_pause(ov)
         try:
             class_labels = run.definitions().labels("ReproducibilityVerdict.status")
         except Exception:
@@ -284,6 +285,13 @@ def create_app(runs_dir: Path | None = None, inline: bool = False, directory_pic
                     run.save_config(cfg)
                     run.tracer.event("config_saved", field="fulltext.pdf_dir")
             workers.spawn(run, "restart", stage=stage, redo_all=redo_all)
+        return back(name)
+
+    @app.post("/runs/{name}/pause")
+    def pause(name: str):
+        run = open_run(name)
+        if workers.active(run):
+            runtime.pause(run)
         return back(name)
 
     @app.post("/runs/{name}/cancel")

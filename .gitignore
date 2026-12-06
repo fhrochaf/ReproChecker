@@ -226,6 +226,7 @@ __marimo__/
 tests/
 output*/
 publications/
+output_fullPDF_with_guardrails_singlePDFread/
 obsolete/
 documentation_publication/
 reprochecker_viewer/
@@ -235,5 +236,5 @@ runs/
 ClAUDE.md
 docs/*
 !docs/images/
-
+CHANGELOG.md
 .gitignore

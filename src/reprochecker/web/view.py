@@ -34,8 +34,12 @@ FEEDBACK_STAGES = {
 
 STATE_LABELS = {
     "pending": "pending", "running": "running", "review": "review", "done": "done",
-    "failed": "failed", "cancelled": "cancelled", "interrupted": "interrupted",
+    "failed": "failed", "paused": "paused", "cancelled": "cancelled", "interrupted": "interrupted",
 }
+# Stages that keep their results when stopped halfway. The others are quick, or (the Scopus
+# search) start over, so no pause is offered while they run.
+PAUSABLE_STAGES = ("screen_abstracts", "acquire_fulltext", "analyze_papers", "research_datasets",
+                   "assess_papers")
 
 
 def _stage_state(key: str, st: dict, active: bool, pending_gate: dict | None) -> str:
@@ -82,7 +86,7 @@ def pipeline(ov: dict, gates: dict[str, str]) -> list[dict[str, Any]]:
         st = ov["stages"].get(key, {})
         state = _stage_state(key, st, ov["active"], ov["pending_gate"])
         progress = None
-        if state in ("running", "interrupted", "cancelled") and st.get("progress"):
+        if state in ("running", "interrupted", "paused", "cancelled") and st.get("progress"):
             p = dict(st["progress"])
             p["pct"] = round(100 * p["done"] / p["total"], 1) if p.get("total") else None
             progress = p
@@ -118,9 +122,9 @@ def pipeline(ov: dict, gates: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def _figures(st: dict) -> dict:
-    """A stage's funnel figures: final ones once done; while it runs, those of the current pass so far
-    (none until it reports them), never the previous pass's."""
-    if st.get("status") == "running":
+    """A stage's funnel figures: final ones once done; while it runs or is stopped halfway, those of the
+    current pass so far (none until it reports them), never the previous pass's."""
+    if st.get("status") in ("running", "paused", "cancelled"):
         return (st.get("progress") or {}).get("counts") or {}
     return st
 
@@ -159,6 +163,13 @@ def funnel(ov: dict, search: dict | None, class_labels: list[str]) -> list[dict[
         {"phase": "Assessment", "main": {"label": "papers assessed", "n": assessed}, "side": None,
          "classes": classes},
     ]
+
+
+def can_pause(ov: dict) -> bool:
+    """A worker is running a stage that can be paused, and no stop has been asked for yet."""
+    if not (ov["active"] and ov["busy"]) or ov["pause_requested"] or ov["cancel_requested"]:
+        return False
+    return any(ov["stages"].get(k, {}).get("status") == "running" for k in PAUSABLE_STAGES)
 
 
 def all_done(ov: dict) -> bool:
