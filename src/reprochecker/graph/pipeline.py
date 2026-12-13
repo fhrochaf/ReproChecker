@@ -2,7 +2,7 @@
 
     START -> build_query -> review -> scopus_search -> review -> screen_abstracts -> review
           -> acquire_fulltext -> review -> analyze_papers -> review -> research_datasets -> review
-          -> assess_papers -> review -> export -> review -> finish -> END
+          -> assess_description -> review -> assess_papers -> review -> export -> review -> finish -> END
 
 Each gate routes to the next stage (approve), back to its stage (rerun) or to
 END (abort). `start_at` in the input state starts the graph at a later stage;
@@ -25,6 +25,7 @@ PIPELINE = [
     ("acquire_fulltext", paper_nodes.acquire_fulltext),
     ("analyze_papers", paper_nodes.analyze_papers),
     ("research_datasets", paper_nodes.research_datasets),
+    ("assess_description", paper_nodes.assess_description),
     ("assess_papers", paper_nodes.assess_papers),
     ("export", paper_nodes.export),
 ]

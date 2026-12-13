@@ -97,95 +97,84 @@ agents:
   paper_analyzer:
     domain_reference: true
     system_prompt: |
-      Task: extract from a paper's full text the datasets its method uses and
-      the method(s) the authors contribute, with where each can be obtained,
-      for a reproducibility audit on {study.topic}.
+      Task: extract from a paper's full text the method(s) the authors
+      contribute and the data its main experiment consumes, with where each
+      can be obtained, for a reproducibility audit on {study.topic}.
 
       Limits:
       - Do not invent names, references or links the paper doesn't provide.
       - Give each link exactly as printed; never construct one.
     prompt: |
-      Read the paper below once and extract (A) every dataset used by the
-      method and (B) {study.method_focus}.
+      Read the paper below once and extract (A) {study.method_focus} and (B)
+      the data that its main experiment consumes.
 
-      PART A - Datasets
-
-      Steps:
-      1. Catalog: scan the full paper and list every distinct dataset the
-         method uses: {study.reference_data}, and every other input, such as
-         {study.input_data_examples}.
-      2. Experiments: find the main experiment, the evaluation the paper
-         presents as its method's performance (the main accuracy results).
-         Then look for experiments the paper sets apart from it, by their
-         section titles and wording: transfer or generalisation to other
-         areas, external validation, auxiliary or additional datasets,
-         extra case studies, robustness checks, or applying the trained
-         method after its evaluation. Give each dataset its experiment from
-         where it is used: MAIN if it is used in the main experiment at
-         all, ADDITIONAL only if it is used solely in such a set-apart
-         experiment.
-      3. Availability sweep: independently search the ENTIRE paper for
-         retrieval links and access statements, including "Data
-         Availability", "Data and Resources", footnotes, acknowledgements and
-         supplementary material, regardless of whether they sit near the
-         dataset's name.
-      4. Match each dataset to any link/source found in step 3.
-
-      Rules:
-      - Use the dataset's actual name as given, never a generic category.
-      - Prefer the retrieval link over a named source when both exist.
-      - Give each dataset every role it plays in this study, its provenance
-        and its documentation, following the labels in the output fields.
-      - Roles: INPUT is the data the method reads (imagery, elevation
-        models, variables); FIT, VALIDATION and TEST are the reference
-        labels. A benchmark that bundles images and labels holds both kinds.
-        Data behind weights that others pretrained is PRETRAINING.
-      - Data the authors produced or collected for this study (their own
-        samples, labels or inventory), data they derived from another
-        dataset (a subset, refined or converted labels, a merge), or data
-        whose producer the paper does not name, has provenance STUDY. A
-        named product, catalogue, benchmark or another publication's data,
-        used as released, is EXTERNAL. List derived data and its source as
-        two datasets, and name the source dataset in the derived one's
-        source.
-      - Do not trust blanket statements such as "No data was used", "No new
-        data were created", "Not applicable" or "The data are contained
-        within the article": catalogue every dataset the paper uses anyway.
-        Such a statement only stands when the paper names no dataset.
-
-      PART B - Method
+      PART A - Method
 
       Steps:
-      5. Anchor: from the abstract, introduction and conclusion, identify the
+      1. Anchor: from the abstract, introduction and conclusion, identify the
          method(s) whose results the paper reports as its contribution. If
          the paper applies or transfers a published method to new data and
          has no method of its own, that method is its method.
-      6. Classify how each method was implemented (implementation_origin).
-      7. Classify each method's approach by the component that makes the
+      2. Classify how each method was implemented (implementation_origin).
+      3. Classify each method's approach by the component that makes the
          final decision, and set hybrid if more than one approach is
          substantive.
-      8. Availability sweep: independently search the ENTIRE paper for links
+      4. Availability sweep: independently search the whole paper for links
          and access statements for each method's implementation ("Code
          Availability", footnotes, supplementary material).
 
       Rules:
       - A paper may present more than one new method or several variants of
-        one (e.g. different inputs, backbones or architectures); give each
-        its own entry and say in its summary how it differs from the others.
+        one; give each its own entry and say in its summary how it differs
+        from the others. Settings that are switched on or off in an ablation
+        are not separate methods.
       - Do not include baseline/comparison methods by other authors, nor
         preprocessing, visualisation or accuracy-metric tools.
-      - Steps that combine the outputs of one method (e.g. voting or
-        averaging in an ensemble) are part of that method, not separate
-        methods.
+      - A step that only combines the outputs of one method is part of that
+        method, not a separate method (the domain reference lists examples).
       - Use each method's exact name, never a generic category. A software
         name is only a valid name if the software itself performed the task
         and no distinct method name is given.
-      - Give each method its documentation (THOROUGH, PARTIAL or NONE),
-        following the labels in the output fields. Whether an implementation
-        exists is not part of the documentation label; record the links only.
-      - Data that others used to pretrain the weights a method starts from
-        has the PRETRAINING role; data the authors pretrain on themselves
-        is FIT.
+      - Record the links of each method's implementation only; whether the
+        method can be rebuilt is judged later.
+
+      PART B - Data of the main experiment
+
+      Steps:
+      5. Experiments: find the main experiment, then the experiments the paper
+         sets apart from it, by their section titles and wording, following
+         the experiment definition: {classes.experiment}
+      6. Data: list the data the method receives in the form it receives it.
+         That is the inputs the model reads ({study.input_data_examples}) and
+         the reference labels it is trained, validated and tested against
+         ({study.reference_data}). Give each dataset its experiment from
+         where it is used.
+      7. Availability sweep: independently search the whole paper for
+         retrieval links and access statements, including "Data
+         Availability", "Data and Resources", footnotes, acknowledgements and
+         supplementary material, regardless of whether they sit near the
+         dataset's name.
+      8. Match each dataset to any link or source found in step 7.
+
+      Rules:
+      - An entry is data as the method receives it. One link, record or
+        repository often gives several of them (images and labels, training
+        and test parts): give each its own entry and repeat that link on
+        each.
+      - How the data was prepared is part of the data, not another dataset:
+        describe the preparation in the entry's description and name what it
+        was prepared from in derived_from. A source that the paper only
+        prepares its data from, and that the model does not read as
+        released, gets no entry.
+      - If the paper gives the data no name, use the shortest phrase of the paper
+        that identifies it, and put the work it cites for it in source.
+      - Prefer the retrieval link over a named source when both exist.
+      - Give each dataset all the roles it plays in this study and its
+        provenance, following the labels in the output fields.
+      - Do not trust blanket statements such as "No data was used", "No new
+        data were created", "Not applicable" or "The data are contained
+        within the article": list the data the paper uses anyway. Such a
+        statement only stands when the paper names no dataset.
 
       Output fields and labels:
       {PaperAnalysis}
@@ -293,6 +282,18 @@ agents:
         the link's content gives, whichever finding cites the link. A code
         repository that holds or links a dataset or weight files (README,
         releases) provides them too; name the linked URLs in the evidence.
+      - In specifies, name the datasets and methods whose exact records,
+        selection, splits, settings or architecture the page itself shows
+        (file lists, tile or scene IDs, scripts, configuration files), even
+        when the page does not give the data or code. A script or notebook
+        that loads a named dataset (an earth-engine collection or asset, a
+        download call) specifies it.
+      - In found_links, only for an accessible page that belongs to the
+        publication, list the links printed on the page itself (README,
+        release notes, file list) that give data or code of the
+        publication: a data record or DOI, a dataset page, a script. Give
+        them exactly as printed, and leave out links to other works,
+        licences and badges.
         Result maps or predicted outputs are not the reference dataset.
 
       Output fields and labels:
@@ -330,8 +331,12 @@ agents:
       - Say so plainly when nothing definitive is found.
     prompt: |
       Steps:
-      1. Search the web for each dataset below.
-      2. Record its real-world access status and the provider(s)/portal(s).
+      1. For each dataset below, use its name, the source the paper names
+         for it and how the paper describes it to find which product it is.
+         The description only identifies the product; it is not evidence of
+         how it can be obtained.
+      2. Search the web for that product.
+      3. Record its real-world access status and the provider(s)/portal(s).
 
       Rules:
       - When a product has several routes (free programmes, commercial
@@ -343,15 +348,16 @@ agents:
         normally distributed.
       - If no public catalogue or provider can be found, use UNKNOWN and say
         so in access_notes.
-      - Return exactly one entry for each dataset below, named exactly as
-        listed, even when it looks like one already covered by the
-        reference (then give it the same judgement as that entry).
+      - Return exactly one entry for each dataset below, with its name
+        exactly as listed in "name", even when it looks like one already
+        covered by the reference (then give it the same judgement as that
+        entry).
 
       Output fields and labels:
       {DatasetAccessResearch}
 
       Input:
-      Datasets to research:
+      Datasets to research (name, source and description as the paper gives them):
       {missing_datasets}
 
       Already covered by the reference:
@@ -359,47 +365,133 @@ agents:
     output_model: DatasetAccessResearch
     tools: [web_search]
 
+  description_assessor:
+    domain_reference: true
+    system_prompt: |
+      Task: judge, for one paper, how likely it is that its datasets can be
+      obtained as it used them and its methods rebuilt as it describes them,
+      from the paper's text and the sources found for them.
+
+      Limits:
+      - Judge only from the inputs below: the paper's text, the datasets with
+        their link checks and dataset access, the methods, and the checked
+        links. Do not introduce new claims.
+    prompt: |
+      Read the paper below once. Every dataset and method gets an entry, but
+      the likelihood is judged only for those whose artifact was not given.
+
+      First, for each dataset and method, decide whether its artifact was
+      given: an ACCESSIBLE checked link that provides it (for a dataset, its
+      data from its own record or download page; for a method, the authors'
+      code, weights or configuration). If so, set its likelihood to null and
+      say in the reasoning which link gives it. Do not judge how well the paper
+      describes something that was shared. For the others:
+
+      Steps for each dataset:
+      1. Read what was found for it: the checked links of the dataset
+         (link_assessment: what each gives, whether it could be reached,
+         whether it belongs to the publication), the portal and conditions
+         through which it can be obtained (dataset_access), and the other
+         checked links whose provides names it.
+      2. Considering that source, ask how much documentation a dataset of this
+         type needs for a reader to retrieve the data used in this study from
+         it, and how much of it the paper gives, searching the whole paper
+         including tables, figures and notes. Describe, where relevant to this
+         dataset, the temporal, spatial, sample, selection and partition
+         precision, as the reasoning field says.
+      3. Give the likelihood that the dataset can be obtained as used in this
+         publication (null when its artifact was given).
+
+      Steps for each method:
+      4. Read how the paper describes the method (its steps, decision
+         component, data, preprocessing and training protocol), and what
+         the checked links give for it.
+      5. Judge from the description alone whether a reader could rebuild the
+         workflow. An implementation that is shared does not make a missing
+         description likely; a missing step or value does make it unlikely.
+         Say what is missing.
+      6. Give the likelihood that the method can be reproduced from the
+         paper's description (null when its implementation was given).
+
+      Rules:
+      - Give one entry per dataset and per method, named exactly as listed in
+        the input.
+      - Judge by the likelihood definition below and say which of its cases
+        applies.
+
+      - A dataset with no link and no dataset access (its provenance is
+        STUDY) has no source found: judge whether the authors' data can be
+        rebuilt from the paper and from what it was prepared from (its
+        derived_from).
+      - A link that is not accessible, or that gives no data, does not count
+        against a dataset when another route gives it. A provider's portal or
+        home page is not the dataset itself: the paper's description decides
+        whether the data can be found there.
+      - Name in each reasoning the link, source or passage of the paper that
+        decides it.
+
+      Likelihood definition:
+      {classes.likelihood}
+
+      Output fields and labels:
+      {DescriptionAssessment}
+
+      Input:
+      Datasets of the paper:
+      {datasets}
+
+      Methods of the paper:
+      {methods}
+
+      Checked links of the methods and the landing page:
+      {link_checks}
+
+      PAPER FULL TEXT:
+      {paper_text}
+    output_model: DescriptionAssessment
+
   report_elaborator:
     system_prompt: |
       Task: assess the reproducibility of one paper from its audited
-      datasets, methods and links, and write the verdict with its reasons.
+      datasets and methods, and write the verdict with its reasons.
 
       Limits:
-      - Judge only from the inputs below: the analysis, the landing page,
-        the link checks and the dataset access reference. Do not introduce
-        new claims.
-      - Every assessed item must name the links or sources that decide it.
+      - Consider the entire input below: the datasets and methods with their
+        checks and assessments, the landing page and the link checks. Do not
+        introduce new claims.
+      - Reproducibility is addressed by the artifacts that were given and,
+        where an artifact was not given, by how likely it is that the dataset
+        or method can be reproduced.
+      - Name the links that decide the status.
     prompt: |
       Steps:
-      1. Datasets: for each dataset, decide its obtainability
-         (DatasetAssessment) from its best route: its own links, any checked
-         link whose provides names it, and its entry in the dataset access
-         reference. OPEN and OPEN_REGISTRATION are OBTAINABLE_FREE, PAID is
-         OBTAINABLE_PAID, RESTRICTED is NOT_OBTAINABLE and UNKNOWN is
-         UNDETERMINED, unless another route gives the data. A link that is
-         not accessible, or that gives no data, does not count against the
-         dataset when another route gives it. Unshared STUDY data the
-         authors derived from another dataset can be rebuilt, as the
-         obtainability labels say. Then decide its identification: LINKED
-         if a checked ACCESSIBLE link provides it, otherwise DOCUMENTED if
-         its documentation in the analysis is THOROUGH, otherwise
-         UNIDENTIFIED.
+      1. Datasets: for each dataset, decide its artifact as the
+         artifact_availability labels define it. AVAILABLE comes only from
+         the paper's checked links (link_assessment) and the other link
+         checks whose provides names it. If none gives it, OBTAINABLE
+         comes from the researched route (its dataset access) or from an
+         accessible checked link whose script loads it (its specifies), and
+         otherwise NOT_CLEARLY_OBTAINABLE. In the reason, state the paper
+         links and the researched route separately.
       2. Methods: for each method, decide whether the authors' own part of
-         its implementation can be obtained (MethodAssessment), as the
-         implementation_availability labels define it for its origin. Link
-         checks whose provides names the method count for it.
-      3. Data need: decide which datasets are required, from their
-         experiment, roles and sources in the analysis and their
-         identification, and then data_need from the obtainability of the
-         required datasets, as its labels define it.
-      4. Status: apply the decision table in the reproducibility_status
-         field, to the method assessments, the documentation of the methods
-         in the analysis, the obtainability and identification of each
-         required dataset, the artifact kinds of the links that provide a
-         method, and the data need. Take the first row whose conditions
-         hold and name it in the justification; then apply the UNDETERMINED
-         rule that follows the table.
-      5. Justification: give the reasons behind the status in one or two
+         its implementation was made available directly (AVAILABLE), is
+         only obtainable as a published implementation (OBTAINABLE) or is not
+         clearly obtainable, as the artifact_availability labels define it
+         for its origin. Link checks whose provides names the method count
+         for it.
+      3. Status: apply the decision table in the reproducibility_status
+         field, to the artifact of each method and dataset and their
+         likelihood where the artifact was not made available (their
+         workflow_assessment and obtainability_assessment, taken as given; do
+         not judge them again; a null likelihood means the artifact was
+         given, which you confirm in steps 1 and 2). Only AVAILABLE counts
+         as made available; OBTAINABLE and NOT_CLEARLY_OBTAINABLE rest on
+         their likelihood. First decide which
+         datasets are required: a dataset named in the derived_from list of
+         another dataset whose artifact is available, or whose likelihood is
+         LIKELY, is not required, whatever its own artifact or likelihood.
+         Take the first level whose conditions hold.
+      4. Justification: give the reasons behind the status in one or two
          sentences.
 
       Rules:
@@ -410,21 +502,21 @@ agents:
         UNRELATED links (e.g. REDIRECTS_GENERIC) were reached but give
         nothing. Neither counts against an artifact that another route
         gives. Name the link either way.
-      - Artifacts available only "upon request" count as not available.
-      - A THIRD_PARTY link never gives the authors' own part (except the
-        cited implementation of a PRIOR_METHOD). The base a method builds on
-        only has to be named or cited.
-      - Use each dataset's and method's name exactly as in the analysis; it is
-        the key of the assessment.
+      - Artifacts available only "upon request" are NOT_CLEARLY_OBTAINABLE.
+      - A THIRD_PARTY link never gives the authors' own part of a method
+        (except the cited implementation of a PRIOR_METHOD).
+      - Name the datasets and methods exactly as in the analysis, and the
+        links that decide the status.
 
       Output fields and labels:
       {ReproducibilityVerdict}
 
       Input:
-      Datasets:
+      Datasets, each with the checks of its links (link_assessment), its
+      dataset access and its obtainability assessment:
       {datasets}
 
-      Methods:
+      Methods, each with its workflow assessment:
       {methods}
 
       Landing page:
@@ -432,7 +524,4 @@ agents:
 
       Link checks:
       {link_checks}
-
-      Dataset access reference:
-      {dataset_access_reference}
     output_model: ReproducibilityVerdict

@@ -463,8 +463,8 @@ class Run:
     def stage_started(self, stage: str) -> None:
         self.check_pause()  # a pause requested between stages: do not begin the next one
 
-        def fn(m):
-            m["stages"][stage].update(status="running", started_at=_now())
+        def fn(m):  # a run made before the stage existed has no entry for it yet
+            m["stages"].setdefault(stage, {}).update(status="running", started_at=_now())
             m["stages"][stage].pop("progress", None)
             m["stages"][stage].pop("error", None)
             m["status"] = "running"

@@ -68,7 +68,7 @@ class TraceCallbackHandler(BaseCallbackHandler):
             "t0": time.perf_counter(),
         }
         if self.tracer.log_prompts:
-            info["prompt"] = [[{"role": m.type, "content": m.content} for m in batch] for batch in messages]
+            info["prompt"] = [[_message(m) for m in batch] for batch in messages]
         self._starts[run_id] = info
 
     def on_llm_end(self, response: LLMResult, *, run_id, parent_run_id=None, **kw):
@@ -77,13 +77,31 @@ class TraceCallbackHandler(BaseCallbackHandler):
         usage = _usage_from_result(response)
         record = {**info, **usage, "latency_s": round(time.perf_counter() - t0, 3) if t0 else None}
         if self.tracer.log_prompts:
-            record["response"] = [g.text for gens in response.generations for g in gens]
+            record["response"] = [_generation(g) for gens in response.generations for g in gens]
         self.tracer.event("llm_call", run_id=str(run_id), **record)
 
     def on_llm_error(self, error: BaseException, *, run_id, parent_run_id=None, **kw):
         info = self._starts.pop(run_id, {})
         info.pop("t0", None)
         self.tracer.event("llm_error", run_id=str(run_id), error=repr(error), **info)
+
+
+def _message(m: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"role": m.type, "content": m.content}
+    calls = getattr(m, "tool_calls", None)
+    if calls:
+        out["tool_calls"] = [{"name": c.get("name"), "args": c.get("args")} for c in calls]
+    return out
+
+
+def _generation(g: Any) -> dict[str, Any]:
+    """One model output: its text and, for tool-using or structured output, the tool calls it made."""
+    msg = getattr(g, "message", None)
+    out: dict[str, Any] = {"text": g.text}
+    calls = getattr(msg, "tool_calls", None)
+    if calls:
+        out["tool_calls"] = [{"name": c.get("name"), "args": c.get("args")} for c in calls]
+    return out
 
 
 def _usage_from_result(response: LLMResult) -> dict[str, Any]:

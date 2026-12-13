@@ -28,6 +28,7 @@ STAGES: tuple[str, ...] = (
     "acquire_fulltext",
     "analyze_papers",
     "research_datasets",
+    "assess_description",
     "assess_papers",
     "export",
 )
@@ -46,6 +47,7 @@ class GateConfig(BaseModel):
     acquire_fulltext: GateMode = Field("review", description="Pause to add missing PDFs by hand.")
     analyze_papers: GateMode = Field("auto", description="Review per-paper dataset/method analyses.")
     research_datasets: GateMode = Field("review", description="Review new dataset availability entries.")
+    assess_description: GateMode = Field("auto", description="Review the description assessments of the datasets and methods.")
     assess_papers: GateMode = Field("review", description="Review the final per-paper reproducibility reports.")
     export: GateMode = Field("auto", description="Review the exported results.")
 
@@ -60,6 +62,10 @@ class LLMConfig(BaseModel):
     )
     max_parse_retries: int = Field(
         2, ge=0, description="Re-asks when an LLM output doesn't validate against its Pydantic model."
+    )
+    reflect_rounds: int = Field(
+        1, ge=0, description="Reflection rounds after an answer (agents without tools): the model compares it with "
+        "the request and either keeps it or gives a revised one. Stops at the first keep. 0 = off. "
     )
 
 
@@ -110,6 +116,10 @@ class LinksConfig(BaseModel):
     max_links_per_paper: int = Field(
         15, ge=0, description="Links checked per paper. Every link that loads is also inspected by an agent "
                               "(does the content belong to the paper?)."
+    )
+    max_followed_links_per_paper: int = Field(
+        6, ge=0, description="Links followed one step from an accessible page of the publication (for example a "
+                             "data record its README links), in addition to those the paper reports."
     )
     timeout_s: float = Field(20.0, description="HTTP timeout per link.")
 

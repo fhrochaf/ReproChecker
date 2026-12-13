@@ -66,7 +66,8 @@ class JoinDef(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str                 # field that matches items of the two lists
     source: str              # masterlist column holding the other list
-    path: str                # key of that list inside the column's JSON
+    path: str | None = None  # key of that list inside the column's JSON; none when the column is the list
+    into: str | None = None  # field the matched item is put in (without its key); none merges its fields
     model: str               # model that validates the other list's items
 
 
@@ -74,10 +75,13 @@ class SectionDef(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: str              # masterlist column the section is read from
     model: str               # model (or list[model]) that validates it
-    join: JoinDef | None = None
+    join: JoinDef | list[JoinDef] | None = None
     exclude: list[str] = Field(default_factory=list)
     rename: dict[str, str] = Field(default_factory=dict)
     spread: bool = False
+
+    def joins(self) -> list[JoinDef]:
+        return [] if self.join is None else self.join if isinstance(self.join, list) else [self.join]
 
 
 class ReportDef(BaseModel):
@@ -106,6 +110,9 @@ CORE_FIELDS: dict[str, set[str]] = {
     "LinkAssessment": {"link", "relevance"},
     "DatasetAccess": {"name", "access"},
     "DatasetAccessResearch": {"entries"},
+    "ObtainabilityAssessment": {"name", "likelihood"},
+    "WorkflowAssessment": {"name", "likelihood"},
+    "DescriptionAssessment": {"datasets", "methods"},
     "ReproducibilityVerdict": {"status", "justification"},
 }
 
@@ -310,8 +317,8 @@ def load_definitions(path: Path) -> Definitions:
     if parsed.report:
         for name, sec in parsed.report.sections.items():
             refs = [(f"report.sections.{name}.model", sec.model)]
-            if sec.join:
-                refs.append((f"report.sections.{name}.join.model", sec.join.model))
+            for join in sec.joins():
+                refs.append((f"report.sections.{name}.join.model", join.model))
             for where, ref in refs:
                 m = LIST_RE.match(ref.strip())
                 base = m.group(1) if m else ref.strip()

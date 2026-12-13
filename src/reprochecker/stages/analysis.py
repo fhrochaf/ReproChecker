@@ -81,6 +81,25 @@ def _norm_url(u: str) -> str:
     return re.sub(r"\s+", "", u).rstrip("/.")
 
 
+def norm_url(u: str) -> str:
+    return _norm_url(u)
+
+
+def norm_urls(urls) -> list[str]:
+    return [_norm_url(u.rstrip(".,;")) for u in urls]
+
+
+def new_links(found: list[str] | None, seen: set[str]) -> list[str]:
+    """The http(s) links of `found` not yet in `seen` (normalised), each once, in order."""
+    out: list[str] = []
+    for link in found or []:
+        for url in URL_RE.findall(link or ""):
+            u = url.rstrip(".,;")
+            if _norm_url(u) not in seen and _norm_url(u) not in norm_urls(out):
+                out.append(u)
+    return out
+
+
 class PaperText:
     """The extracted full text, prepared for excerpt and link lookups."""
 
@@ -229,6 +248,42 @@ def cited_by(url: str, datasets: list[dict], methods: list[dict], landing: dict 
     return "\n".join(lines) or "- (no finding names this link)"
 
 
+def _urls(link: str | None) -> set[str]:
+    return {_norm_url(u.rstrip(".,;")) for u in URL_RE.findall(link or "")}
+
+
+def attach_link_checks(datasets: list[dict], methods: list[dict], landing: dict | None,
+                       checks: list[dict]) -> list[dict]:
+    """Give each dataset the checks of its own links (`link_assessment`); return the checks that stay in the pool.
+
+    A check belongs to a dataset when its address is the dataset's link or when its `provides` names the dataset,
+    so a link the paper prints in another form (or not at all) still reaches the dataset it gives.
+
+    A check stays in the pool (the link checks of the paper) when a method or the landing page cites its link, or
+    when it provides a method. A link cited only by datasets is told by the datasets alone.
+    """
+    for d in datasets:
+        own, name = _urls(d.get("link")), _key_method(d.get("name", ""))
+        d["link_assessment"] = [c for c in checks if _norm_url(c.get("url", "")) in own
+                                or any(_key_method(n) == name for n in c.get("provides") or [])] or None
+    others = set().union(*(_urls(e.get("link")) for e in [*methods, *((landing or {}).get("links") or [])]
+                            if isinstance(e, dict)))
+    method_names = {_key_method(m.get("name", "")) for m in methods}
+    return [c for c in checks if _norm_url(c.get("url", "")) in others
+            or any(_key_method(n) in method_names for n in c.get("provides") or [])]
+
+
+def compose_datasets(datasets: list[dict], access: list[dict] | None = None,
+                     obtainability: list[dict] | None = None) -> list[dict]:
+    """Each dataset with its dataset access and obtainability assessment (matched by name), as the report shows it."""
+    def by_name(items: list[dict] | None) -> dict[str, dict]:
+        return {i.get("name", ""): {k: v for k, v in i.items() if k != "name"} for i in items or []}
+
+    acc, obt = by_name(access), by_name(obtainability)
+    return [{**d, "dataset_access": acc.get(d.get("name", "")), "obtainability_assessment": obt.get(d.get("name", ""))}
+            for d in datasets]
+
+
 SIGNIN_URL_RE = re.compile(r"(^|[./-])(accounts?|login|log-in|signin|sign-in|sso|oauth|auth)([./?#-]|$)", re.I)
 SIGNIN_TEXT = ("login required", "please sign in", "please log in", "sign in to continue", "log in to continue")
 BOT_TEXT = ("captcha", "are you a robot", "verify you are human", "unusual traffic", "just a moment...",
@@ -277,8 +332,11 @@ def dataset_aliases(name: str) -> set[str]:
     return {k for k in [dataset_key(name), *(_key_dataset(a) for a in acronyms if ACRONYM_RE.match(a))] if k}
 
 
-def match_reference(name: str, reference: dict[str, dict], threshold: int = 85) -> dict | None:
-    """The reference entry for a dataset name: same key or acronym, else the closest key above `threshold`."""
+def match_reference(name: str, reference: dict[str, dict]) -> dict | None:
+    """The reference entry for a dataset name: the same key, or the same acronym given in parentheses.
+
+    Similar names are not matched: a different name is a different dataset until the researcher says otherwise.
+    """
     k = dataset_key(name)
     if k in reference:
         return reference[k]
@@ -286,5 +344,40 @@ def match_reference(name: str, reference: dict[str, dict], threshold: int = 85) 
     for key, e in reference.items():
         if aliases & ({key} | dataset_aliases(e.get("name", ""))):
             return e
-    best = max(reference, key=lambda r: fuzz.token_set_ratio(k, r), default=None)
-    return reference[best] if best and fuzz.token_set_ratio(k, best) >= threshold else None
+    return None
+
+
+def source_access(name: str, derived_from: list[str] | None, reference: dict[str, dict], order: list[str]) -> dict | None:
+    """The catalogue's route to the sources of a dataset the authors prepared, as one dataset-access entry.
+
+    No search is made: only sources the catalogue already holds (by exact name or acronym) are used. The entry
+    describes the sources, not the prepared data, and takes the least open access among them (`order` lists the
+    access labels from the most open).
+    """
+    found = []
+    for src in derived_from or []:
+        e = match_reference(src, reference)
+        if e and e not in found:
+            found.append(e)
+    if not found:
+        return None
+    rank = {label: i for i, label in enumerate(order)}
+    worst = max(found, key=lambda e: rank.get(e.get("access"), len(order)))
+    return {
+        "name": name,
+        "summary": "Route to its source (the prepared data itself is not in the catalogue): "
+                   + " | ".join(f"{e.get('name')}: {e.get('summary')}" for e in found),
+        "access": worst.get("access"),
+        "access_notes": " | ".join(f"{e.get('name')}: {e.get('access_notes')}" for e in found),
+        "source_url": next((e.get("source_url") for e in found if e.get("source_url")), None),
+    }
+
+
+def research_block(item: dict) -> str:
+    """One dataset as the researcher gets it: the name the paper gives, the source it names, how the paper describes it."""
+    lines = [f"- name: {item.get('name', '')}"]
+    if item.get("source"):
+        lines.append(f"  source: {item['source']}")
+    if item.get("description"):
+        lines.append(f"  described in the paper as: {item['description']}")
+    return "\n".join(lines)

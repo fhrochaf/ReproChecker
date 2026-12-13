@@ -91,8 +91,62 @@ which strongly affects reported accuracy.
   national or airborne LiDAR DTMs, stereo-derived DSMs, and their derivatives.
 - Auxiliary layers: land cover, geology, rainfall, roads, rivers, building
   footprints, and masks (water, cloud, vegetation, urban).
-- Derived products the authors compute (indices, difference images, terrain
-  derivatives) are not separate datasets; the datasets are their source data.
+- Variables the authors compute (indices such as NDVI, difference images,
+  terrain derivatives) are prepared from other data and often stacked as input
+  channels.
+
+**Raw and derived data.** Raw data is what a provider or an earlier work
+releases: a sensor product at a stated level, a released benchmark, an inventory
+published by another work. Derived data is what the authors make from raw data
+for their method: patches, a selection or subsample, resampled or fused imagery,
+composites (an annual median), computed variables (an index, slope), converted
+or refined labels, a merged dataset. A derived dataset names its raw data in
+derived_from. A citation is a reference to the work that released the raw data,
+not a dataset: authors who rasterise and split an inventory published by another
+work have derived data whose raw data is that inventory, and the citation is its
+source.
+
+**Names of common sensors and products.** Name them as the provider does, with
+the level or version the paper states, so the same product gets the same name in
+every paper.
+- Optical: Sentinel-2 (MSI, Level-1C or Level-2A); Landsat 5 TM, 7 ETM+, 8 and 9
+  OLI (Collection 2, Level-1 or Level-2); PlanetScope; RapidEye; SPOT 6 and 7;
+  Pléiades; WorldView-2 and -3; GeoEye-1; GaoFen-1, -2 and -6; ZY-3; Jilin-1;
+  TripleSat; Google Earth imagery.
+- SAR: Sentinel-1 (GRD or SLC, IW mode); ALOS PALSAR and ALOS-2 PALSAR-2;
+  RADARSAT-2; TerraSAR-X; COSMO-SkyMed; GaoFen-3.
+- Elevation: SRTM (1 arc-second), NASADEM, ASTER GDEM, ALOS World 3D (AW3D30),
+  Copernicus DEM (GLO-30), TanDEM-X, national LiDAR DTMs.
+- Global layers: JRC Global Surface Water, ESA WorldCover, CORINE,
+  SoilGrids, CHIRPS and GPM IMERG rainfall.
+
+**Public benchmarks.** Released datasets for training and comparing landslide
+detection models (for example Landslide4Sense, the Bijie landslide dataset,
+the CAS Landslide Dataset, GVLM) have a fixed release and usually their own
+train, validation and test splits. A benchmark bundles input patches and
+labels, so one link or record often serves several entries of a study.
+
+**Who produced a dataset.** Public benchmarks, sensor and global products and
+inventories released by other publications or organisations are external when
+the method receives them as released: the dataset is cited to an earlier
+publication or a named provider. Once the authors prepare them (cut or select
+samples, resample, augment, split, merge, draw or refine labels) the method
+receives the authors' data, which is the study's own and names its source. A
+benchmark is the study's own as well when the paper presents it as its
+contribution and credits no earlier publication for it (for example a paper that
+releases a benchmark together with detection models). Reproducing prepared data
+needs the source and a description of the preparation: a link to the source
+alone gives the released data, not what the method received.
+
+**Global products and archives.** Standard layers (a global DEM such as SRTM or
+Copernicus DEM, a hydrography layer such as HydroSHEDS, Sentinel or Landsat
+archives, Google Earth imagery, global land-cover or soil maps) are subset by
+the study area and period, so a user retrieves the study extent, not whole
+tiles. Versions of a product can differ in content (for example DEM releases or
+resolutions). Image services such as Google Earth show imagery of different
+dates for the same place.
+
+
 
 **Access.** Free open data (Copernicus, USGS, many national LiDAR portals), free
 with registration, commercial purchase, restricted to programmes or
@@ -143,7 +197,10 @@ prompts, or fine-tuned.
   checkpoint, e.g. ImageNet weights; the image collection behind it is not a
   dataset of the study), the training configuration
   (loss, optimiser, learning rate, epochs, batch size, augmentation, patch size,
-  normalisation), the data splits, and ideally the trained weights. Code from a
+  normalisation), the data splits, and ideally the trained weights. Values
+  that practitioners usually set the same way: batch size, number of epochs,
+  usual augmentations, optimiser defaults. Values that define the method: the
+  architecture, added components and decision rules. Code from a
   public framework (e.g. MMSegmentation, Detectron2, Ultralytics,
   segmentation_models_pytorch) without the authors' configuration and weights is
   not the authors' implementation.
@@ -166,6 +223,11 @@ platform scripts, or a citation.
   rule sets), parameter files.
 - **Data:** the inventory used, the image patches and masks, the train/test
   splits, sample points, the mapped output.
+- **Scripts that load data:** a platform script (e.g. Google Earth Engine) that
+  loads a named product, collection and date range, though the data is not stored
+  with it. A repository README may link
+  further stores (a Zenodo DOI, a Drive directory) that hold the training
+  data, so those links are part of the repository's artifacts.
 - **Documentation:** a README or supplementary description of the steps and
   software versions. Documentation without the artifacts it describes is not
   enough to rerun the method.
@@ -175,7 +237,48 @@ material, footnotes, acknowledgements, the publisher's landing page, and
 repositories such as GitHub, GitLab, Zenodo, Figshare, Mendeley Data, PANGAEA,
 OSF and Hugging Face. "Available on request" gives no access by itself.
 
-## 6. Reading a paper
+## 6. Judging whether something can be reproduced
+
+**Data: can the same data be retrieved?** Similar data is not the same data.
+Another benchmark of the same task, other dates or another sensor does not
+count as obtaining the dataset.
+- What pins data down: a named product with its level and version; a benchmark
+  release with its splits; an inventory with its source or record; a sensor, area
+  and date range, or an archive collection with its filters; a DOI or record.
+- What does not: "Google Earth images of the area" without dates; UAV images
+  without provider or flight; labels drawn by the authors and not shared; "available
+  on request" or "in due course". Labels drawn or refined by hand cannot be
+  rebuilt; a mechanical conversion can.
+- An open or free route to a product is not enough alone: the records the paper
+  used must be identifiable.
+
+**Methods: if the authors' code did not exist, would a practitioner know what to
+build?**
+- Must be described: the architecture, or the public base and the changes made
+  to it; the modules the authors added; the decision rules, thresholds and their
+  values; the features and classifier; the loss.
+- A practitioner can set: batch size, number of epochs, learning rate within
+  usual ranges, usual augmentations, optimiser defaults, random seeds.
+- A named public base used unchanged is reproducible as it is. A component the
+  authors introduced and describe only by name ("an enhanced attention module")
+  is not.
+
+**Cases.**
+- A public benchmark used as released, with its splits and an open download:
+  likely.
+- The same benchmark re-split at stated proportions: likely. Subsampled or
+  relabelled without saying how: unlikely.
+- The authors' own database of hand-labelled web images, announced for later:
+  unlikely.
+- A global elevation layer named by product and version for a stated area: likely.
+  "Satellite imagery" without sensor or dates: unlikely.
+- A network on a public base with an added module whose structure is given: likely.
+  The same module described only by name: unlikely.
+- A public detector or classifier run unchanged, training values not given:
+  likely.
+- A rule-based method whose thresholds are not given: unlikely.
+
+## 7. Reading a paper
 
 - **Own method versus others.** A paper's contribution is the method or
   variants it presents and evaluates as its own (a new architecture, an adapted
@@ -188,12 +291,20 @@ OSF and Hugging Face. "Available on request" gives no access by itself.
   methods, networks, classifiers or sensors, none of them its own, is out of
   scope.
 - **Several variants.** Papers often test variants of one method (input
-  combinations, backbones, modules switched on or off). The variants the authors
-  present as part of their contribution belong together.
+  combinations, backbones, modules switched on or off). Steps that only
+  combine the outputs of one method are typical: majority voting or averaging
+  across an ensemble, test-time augmentation, tile merging.
+- **Main and set-apart experiments.** Papers on one event or region usually
+  report the main accuracy results, then set apart: transfer to another area or
+  event, validation of the network on standard benchmark datasets before the
+  main experiment ("model validation"), extra case studies, sensitivity checks,
+  and a map of the trained method applied after its evaluation. A paper about
+  earthquake landslides that also validates its network on a public benchmark
+  is an example of the benchmark being set apart.
 - **Introduction-only mentions.** Datasets and methods cited only in the
   introduction or related work are background, not something the study used,
   unless they also appear in the methods, results, figures or tables.
-- **Names.** Use the names the paper gives (sensor and product level,
-  inventory, model). Generic categories ("satellite imagery", "a CNN") are what
-  a reader cannot retrieve; when the paper gives no name, describe the data by
-  content, area and date or sensor.
+- **Names.** Typical printed names are sensor and product levels (Sentinel-2
+  L2A), inventories and benchmarks (Bijie landslide dataset), and models (U-Net,
+  DeepLabV3+). A phrase such as "landslide dataset" or "satellite imagery" is
+  not a name.

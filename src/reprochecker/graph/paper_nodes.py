@@ -3,9 +3,11 @@
 Columns written (a user correction goes in `User_<column>`, which wins):
     screen_abstracts   Screening_Decision, Screening_Reason
     acquire_fulltext   Fulltext_File (<EID>.pdf or <EID>.txt in the publications directory), Fulltext_Source
-    analyze_papers     Datasets, Methods (JSON lists), Landing_Page (JSON), Link_Checks (JSON), Analysis_Notes
+    analyze_papers     Datasets (JSON list; each dataset with the checks of its own links), Methods (JSON list),
+                       Landing_Page (JSON), Link_Checks (JSON list: the other checked links), Analysis_Notes
                        (each pass's own output: analysis_passes.jsonl at the run root)
-    research_datasets  (dataset_access_reference.json at the run root)
+    research_datasets  Dataset_Access (JSON list, by dataset name) (and dataset_access_reference.json at the run root)
+    assess_description   Dataset_Obtainability, Method_Workflow (JSON lists, by name)
     assess_papers      Reproducibility_Status, Reproducibility_Justification
     export             (summary.json at the run root)
 
@@ -21,7 +23,7 @@ from collections import Counter
 
 import pandas as pd
 
-from ..masterlist import USER_PREFIX, read_masterlist, write_masterlist
+from ..masterlist import USER_PREFIX, read_masterlist, set_values, write_masterlist
 from ..report import write_reports
 from ..runs import Run
 from ..stages import analysis as an
@@ -152,9 +154,10 @@ def analyze_papers(state: RunState) -> dict:
         for i in range(cfg.papers.multi_run_count):
             fb = feedback
             for _ in range(cfg.papers.verbatim_max_retries + 1):
+                reflection: list[dict] = []
                 result = agents["paper_analyzer"].invoke(
                     {"paper_text": text[: cfg.papers.max_text_chars], "feedback": fb},
-                    metadata={"eid": eid, "pass": i + 1}).model_dump()
+                    metadata={"eid": eid, "pass": i + 1}, rounds=reflection).model_dump()
                 an.clean_links(result["datasets"] + result["methods"], paper)
                 problems = an.verbatim_problems(result, paper)
                 if not problems:
@@ -163,6 +166,8 @@ def analyze_papers(state: RunState) -> dict:
                     "\n- ".join(problems)
             else:
                 notes.append(f"pass {i + 1}: {len(problems)} unverified link(s)")
+            if reflection:
+                result["reflection"] = reflection          # what each round decided, kept with the pass
             passes.append(result)
         # Kept apart from the masterlist, to see how the passes differ before they are merged.
         # A paper analysed again gets a new line; the last line of an EID is its current one.
@@ -187,16 +192,29 @@ def analyze_papers(state: RunState) -> dict:
                     "abstract": row.get("Abstract", ""), "method_summary": summary,
                     "datasets": json.dumps(datasets, ensure_ascii=False, indent=1),
                     "methods": json.dumps(methods, ensure_ascii=False, indent=1)}
-        for url in an.collect_links(datasets, methods, landing, cfg.links.max_links_per_paper):
+        queue = [(u, None) for u in an.collect_links(datasets, methods, landing, cfg.links.max_links_per_paper)]
+        followed = set(an.norm_urls(u for u, _ in queue))
+        extra = cfg.links.max_followed_links_per_paper
+        while queue:
+            url, parent = queue.pop(0)
             check = an.resolve(url, cfg.links.timeout_s).model_dump()
             # Every link is labelled: the checker judges access from the resolution result.
             a = agents["link_checker"].invoke(
-                {**findings, "url": url, "name": an.name_of(url, datasets, methods, landing),
+                {**findings, "url": url,
+                 "name": an.name_of(url, datasets, methods, landing) if parent is None else "",
                  "resolution": json.dumps(check, ensure_ascii=False),
-                 "cited_by": an.cited_by(url, datasets, methods, landing)},
+                 "cited_by": (an.cited_by(url, datasets, methods, landing) if parent is None
+                              else f"- printed on the page {parent}, which the publication links")},
                 metadata={"eid": eid}).model_dump()
             check.update({k: v for k, v in a.items() if k not in ("url", "link")})
             checks.append(check)
+            # One step further: links an accessible page of the publication prints for its data or code.
+            if parent is None:
+                for u in an.new_links(check.get("found_links"), followed)[:extra]:
+                    queue.append((u, url))
+                    followed.add(an.norm_url(u))
+                    extra -= 1
+        checks = an.attach_link_checks(datasets, methods, landing, checks)
         return {"Datasets": json.dumps(datasets, ensure_ascii=False), "Methods": json.dumps(methods, ensure_ascii=False),
                 "Landing_Page": json.dumps(landing, ensure_ascii=False) if landing else "",
                 "Link_Checks": json.dumps(checks, ensure_ascii=False), "Analysis_Notes": "; ".join(notes)}
@@ -226,15 +244,19 @@ def research_datasets(state: RunState) -> dict:
     # Every dataset published by others under its own name is looked up, whatever its links:
     # a link may fail, time out or lead to a portal, and the reference is then the route.
     # Data produced for the study (first label of Dataset.provenance) can only come from
-    # the paper's own links.
+    # the paper's own links; the catalogue is checked for the sources it was prepared from.
     study_label = run.definitions().labels("Dataset.provenance")[0]
     names: dict[str, str] = {}
+    items: dict[str, dict] = {}   # what the paper says of each: its source and the fullest description among papers
     inc = _included(df, run) & _filled(df, "Datasets")
     for _, row in df[inc].iterrows():
         for d in json.loads(row["Datasets"]):
             if d.get("provenance") == study_label:
                 continue
-            names.setdefault(an.dataset_key(d.get("name", "")), d.get("name", ""))
+            k = an.dataset_key(d.get("name", ""))
+            names.setdefault(k, d.get("name", ""))
+            if k not in items or len(d.get("description") or "") > len(items[k].get("description") or ""):
+                items[k] = {"name": d.get("name", ""), "source": d.get("source"), "description": d.get("description")}
     missing = [n for k, n in names.items() if k and an.match_reference(n, reference) is None]
     batches = [missing[i:i + 10] for i in range(0, len(missing), 10)]
     failed = 0
@@ -245,7 +267,7 @@ def research_datasets(state: RunState) -> dict:
         for attempt in range(run.config.papers.max_retries_per_paper + 1):
             covered = "\n".join(f"- {e.get('name')}" for e in reference.values()) or "(none)"
             try:
-                res = agent.invoke({"missing_datasets": "\n".join(f"- {n}" for n in todo),
+                res = agent.invoke({"missing_datasets": "\n".join(an.research_block(items[an.dataset_key(n)]) for n in todo),
                                     "covered_datasets": covered})
                 for e in res.model_dump()["entries"]:
                     reference[an.dataset_key(e["name"])] = e
@@ -266,37 +288,88 @@ def research_datasets(state: RunState) -> dict:
             run.check_pause()
     if not path.exists():
         path.write_text("{}", encoding="utf-8")
-    run.stage_finished("research_datasets", [path], researched=len(missing) - failed, failed=failed,
+    # Each paper's own datasets, with the entry of the reference they match (by the paper's name for them).
+    access_order = run.definitions().labels("reference_access")
+    for _, row in df[inc].iterrows():
+        access = []
+        for d in json.loads(row["Datasets"]):
+            if d.get("provenance") != study_label:
+                e = an.match_reference(d.get("name", ""), reference)
+                e = {**e, "name": d.get("name", "")} if e else None
+            else:  # prepared by the authors: the route to its sources, when the catalogue holds them
+                e = an.source_access(d.get("name", ""), d.get("derived_from"), reference, access_order)
+            if e:
+                access.append(e)
+        set_values(df, row["EID"].strip(), {"Dataset_Access": json.dumps(access, ensure_ascii=False)})
+    write_masterlist(df, run.scopus_csv)
+    run.stage_finished("research_datasets", [path, run.scopus_csv], researched=len(missing) - failed, failed=failed,
                        reference_entries=len(reference))
     return {"feedback": remaining}
 
 
-# ---------------------------------------------------------------- 7. assessment
+# ---------------------------------------------------------------- 7. description of the datasets and methods
+def _json_list(row: pd.Series, column: str) -> list[dict]:
+    return json.loads(row.get(column) or "[]")
+
+
+def assess_description(state: RunState) -> dict:
+    run = Run(state["run_dir"])
+    rerun, _, remaining = _feedback(state, "assess_description")
+    df = _start(run, "assess_description")
+    cfg = run.config
+    agent = run.agents()["description_assessor"]
+    pdf_dir = run.pdf_dir
+
+    def work(row: pd.Series) -> dict[str, str]:
+        datasets, methods = _json_list(row, "Datasets"), _json_list(row, "Methods")
+        text = extract_text(pdf_dir / row["Fulltext_File"])
+        composed = an.compose_datasets(datasets, _json_list(row, "Dataset_Access"))
+        r = agent.invoke({"datasets": json.dumps(composed, ensure_ascii=False, indent=1),
+                          "methods": json.dumps(methods, ensure_ascii=False, indent=1),
+                          "link_checks": row.get("Link_Checks") or "[]",
+                          "paper_text": text[: cfg.papers.max_text_chars]},
+                         metadata={"eid": row["EID"]}).model_dump()
+        values = {}
+        for column, key, items in (("Dataset_Obtainability", "datasets", datasets), ("Method_Workflow", "methods", methods)):
+            entries = {e["name"]: e for e in r[key]}
+            missing = [i.get("name", "") for i in items if i.get("name", "") not in entries]
+            if missing:
+                raise ValueError(f"No assessment for: {missing}")
+            values[column] = json.dumps([entries[i.get("name", "")] for i in items], ensure_ascii=False)
+        return values
+
+    eligible = _included(df, run) & _filled(df, "Methods") & _filled(df, "Fulltext_File")
+    cols = ["Datasets", "Methods", "Dataset_Access", "Link_Checks", "Fulltext_File"]
+    todo, fps, skipped = select(df, run, "assess_description", eligible, cols, "Method_Workflow", rerun)
+    stats = process(run, "assess_description", df, todo, fps, work, kept=skipped)
+    _finish(run, "assess_description", stats, assessed=int((eligible & _filled(df, "Method_Workflow")).sum()))
+    return {"feedback": remaining}
+
+
+# ---------------------------------------------------------------- 8. assessment
 def assess_papers(state: RunState) -> dict:
     run = Run(state["run_dir"])
     rerun, _, remaining = _feedback(state, "assess_papers")
     df = _start(run, "assess_papers")
     agent = run.agents()["report_elaborator"]
-    path = run.dataset_reference_path
-    reference = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def work(row: pd.Series) -> dict[str, str]:
-        # Only this paper's entries of the reference, matched by dataset name.
-        matched = {}
-        for d in json.loads(row["Datasets"] or "[]"):
-            e = an.match_reference(d.get("name", ""), reference) if reference else None
-            if e:
-                matched[d.get("name", "")] = e
-        r = agent.invoke({"datasets": row["Datasets"], "methods": row["Methods"],
+        datasets = an.compose_datasets(_json_list(row, "Datasets"), _json_list(row, "Dataset_Access"),
+                                       _json_list(row, "Dataset_Obtainability"))
+        workflow = {w.get("name", ""): {k: v for k, v in w.items() if k != "name"}
+                    for w in _json_list(row, "Method_Workflow")}
+        methods = [{**m, "workflow_assessment": workflow.get(m.get("name", ""))} for m in _json_list(row, "Methods")]
+        r = agent.invoke({"datasets": json.dumps(datasets, ensure_ascii=False, indent=1),
+                          "methods": json.dumps(methods, ensure_ascii=False, indent=1),
                           "landing_page": row.get("Landing_Page") or "(not available)",
-                          "link_checks": row.get("Link_Checks") or "[]",
-                          "dataset_access_reference": json.dumps(matched, ensure_ascii=False) if matched else "(none)"},
+                          "link_checks": row.get("Link_Checks") or "[]"},
                          metadata={"eid": row["EID"]})
         return {"Reproducibility_Status": r.status, "Reproducibility_Justification": r.justification,
                 "Assessment_Report": r.model_dump_json()}
 
     eligible = _included(df, run) & _filled(df, "Methods")
-    cols = ["Datasets", "Methods", "Landing_Page", "Link_Checks"]
+    cols = ["Datasets", "Dataset_Access", "Dataset_Obtainability", "Methods", "Method_Workflow", "Landing_Page",
+            "Link_Checks"]
     todo, fps, skipped = select(df, run, "assess_papers", eligible, cols, "Reproducibility_Status", rerun)
 
     def counts(frame: pd.DataFrame, finished: set[str]) -> dict:
@@ -310,7 +383,7 @@ def assess_papers(state: RunState) -> dict:
     return {"feedback": remaining}
 
 
-# ---------------------------------------------------------------- 8. export
+# ---------------------------------------------------------------- 9. export
 def export(state: RunState) -> dict:
     run = Run(state["run_dir"])
     _, _, remaining = _feedback(state, "export")

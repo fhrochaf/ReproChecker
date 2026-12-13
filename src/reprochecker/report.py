@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 from pydantic import TypeAdapter
 
-from .definitions import LIST_RE, Definitions, SectionDef
+from .definitions import LIST_RE, Definitions, JoinDef, SectionDef
 
 
 def _adapter(defs: Definitions, ref: str) -> TypeAdapter:
@@ -37,17 +37,26 @@ def _cell(row: pd.Series, column: str) -> Any:
     return json.loads(value)
 
 
+def _joined(defs: Definitions, join: JoinDef, row: pd.Series, value: list[dict]) -> list[dict]:
+    """`value` with the items of the join's list added, matched by key."""
+    other = _cell(row, join.source)
+    if join.path:
+        other = (other or {}).get(join.path)
+    by_key = {item[join.key]: item for item in _validated(defs, join.model, other or [])}
+    out = []
+    for item in value:
+        found = {k: v for k, v in by_key.get(item[join.key], {}).items() if k != join.key}
+        out.append({**item, join.into: found or None} if join.into else {**item, **found})
+    return out
+
+
 def _section(defs: Definitions, sec: SectionDef, row: pd.Series) -> Any:
     raw = _cell(row, sec.source)
     if raw is None:
         return None
     value = _validated(defs, sec.model, raw)
-    if sec.join:
-        other = _cell(row, sec.join.source) or {}
-        extra = _validated(defs, sec.join.model, other.get(sec.join.path) or [])
-        by_key = {item[sec.join.key]: item for item in extra}
-        value = [{**item, **{k: v for k, v in by_key.get(item[sec.join.key], {}).items() if k != sec.join.key}}
-                 for item in value]
+    for join in sec.joins():
+        value = _joined(defs, join, row, value)
     return value
 
 

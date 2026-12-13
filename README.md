@@ -35,7 +35,7 @@ You describe the literature you want to audit, or give a Scopus query directly. 
 - finds or downloads the full text of each included paper;
 - extracts the datasets and methods each paper uses, and checks code and data link it gives;
 - researches how each third-party dataset can be obtained;
-- classifies each paper into a reproducibility class (`DIRECT`, `PARTIAL`, `NOT`, `UNDETERMINED`), with a justification.
+- classifies each paper into a reproducibility class (`LEVEL_4` to `LEVEL_1`), with a justification.
 
 You can review and correct the output of stages before the next one starts, or let the pipeline run end to end.
 
@@ -50,9 +50,10 @@ The pipeline is **domain-neutral**. What counts as a dataset, a method or a repr
 
 ### Paper Analysis
 - **Abstract screening** with a reason for all the inclusion or exclusion.
-- **Multi-pass extraction** of datasets and methods, merged by vote, with each reported link checked against the full text.
+- **Multi-pass extraction** of datasets and methods, merged by vote, with each reported link checked against the full text. A page of the publication that prints links to its data or code (a repository README, for example) has those links checked one step further.
 - **Link checking**: landing pages, code repositories and data links are resolved and inspected.
-- **Dataset availability research**: web search for how each external dataset can be obtained (free, paid, not obtainable).
+- **Dataset availability research**: web search for how each external dataset can be obtained (free, paid, restricted).
+- **Description assessment**: one pass over the paper judges, per dataset, how likely it is to be obtained as the paper used it (period, extent, records, selection, splits) and, per method, how likely its workflow is to be rebuilt from the description alone (LIKELY or UNLIKELY, with the reasoning).
 
 ### Human in the Loop
 - **Review gates** after each stage: approve, rerun with feedback, or abort.
@@ -152,9 +153,10 @@ uv run reprochecker rerun my_run -f "also include Y"
 | 3 | `screen_abstracts` | An agent decides from each abstract whether the paper is in scope, with a reason |
 | 4 | `acquire_fulltext` | Finds each included paper's full text in your publications directory, or downloads it |
 | 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods, which are merged by vote; links are cleaned of PDF text damage, resolved and inspected |
-| 6 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus) |
-| 7 | `assess_papers` | Classifies each paper using the definitions of the reproducibility classes |
-| 8 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
+| 6 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus). It gets each dataset's name, the source the paper names for it and how the paper describes it, to tell which product it is; the reference is matched by exact name or acronym, never by similar names. A dataset the authors prepared (STUDY) is not searched; it gets the reference's route to the sources named in its `derived_from`, when the reference holds them |
+| 7 | `assess_description` | One pass per paper over its full text, datasets (with their link checks and dataset access) and methods: how likely each dataset is to be obtained and each method to be rebuilt as the paper describes it |
+| 8 | `assess_papers` | Decides which dataset and method artifacts were made available directly, and places the paper on the reproducibility scale (see below) |
+| 9 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
 
 Each stage is followed by a **review gate**. At a gate you can:
 
@@ -164,9 +166,23 @@ Each stage is followed by a **review gate**. At a gate you can:
 
 A finished or stopped run can be run again from any stage. Later stages are reset, and per-paper stages skip unchanged papers unless you ask to redo each paper. Gates can be switched off to run end to end.
 
+### The Reproducibility Scale
+
+Every dataset and method has an **artifact** (`ARTIFACT_AVAILABLE` when an accessible, checked link of the publication gives it directly, `ARTIFACT_OBTAINABLE` when only a route found by research gives it, `ARTIFACT_NOT_CLEARLY_OBTAINABLE` otherwise; only the first counts as made available) and a **likelihood** (`LIKELY` or `UNLIKELY`, from the description assessment). A paper is placed on the first level that holds:
+
+| Level | Status | Method | Data |
+|---|---|---|---|
+| 4 | `LEVEL_4` | available | available |
+| 3A | `LEVEL_3A` | available | likely |
+| 3B | `LEVEL_3B` | likely | available |
+| 2 | `LEVEL_2` | likely | likely |
+| 1 | `LEVEL_1` | otherwise | |
+
+The method side is met when any proposed method has the level; the data side needs every required dataset (main experiment, not pretraining-only) to have it.
+
 ### Per-Paper Reports
 
-The export writes one JSON file per included paper into `06_assessment`. Each dataset and method starts with its `name` and `usage` (one line on how the paper uses it), followed by what the analysis recorded and how it was assessed. `availability_reason` explains only the assessment: why a dataset is or is not obtainable and identified, or why a method's implementation is or is not available. The reasons for the overall status are in `reproducibility_assessment`.
+The export writes one JSON file per included paper into `06_assessment`. Each dataset and method starts with its `name` and `usage` (one line on how the paper uses it), followed by what the analysis recorded. A dataset then carries what was found about it, each part in its own field: `link_assessment` (its checked links), `dataset_access` (how it can be obtained, for external datasets), `obtainability_assessment` (`reasoning`, `likelihood`) (a field is `null` when that step did not apply). A method carries `workflow_assessment` (`reasoning`, `likelihood`). The reasons for the overall status are in `reproducibility_assessment`.
 
 ### Merging the Analysis Passes
 
@@ -176,13 +192,19 @@ Each paper is analysed several times (`papers.multi_run_count`), and the passes 
 - If the vote leaves no dataset, or no method, although passes listed some, those of the pass with the most links are taken, and among equals those of the pass with the most entries.
 - With `papers.method_merge: largest_pass`, the methods are not voted on: the pass that lists the most methods is kept.
 
+### Planning and Reflection
+
+Agents that answer in one structured call (those without tools) first write a `task_strategy`: up to 150 words on how they will do the task for this input. It is the first field they are asked for and is not kept in the results.
+
+With `llm.reflect_rounds` above 0 (an agent can set its own `reflect_rounds` in `agents.yaml`), each answer is then reviewed in up to that many rounds. The conversation continues with the answer and a request to compare it with the original request. The model returns its judgement and `revise` (yes or no). On yes it gives the complete revised answer, and another round follows. On no the rounds end and the answer stands. A round that fails leaves the answer as it was. The rounds are independent of the analysis passes: each pass is reviewed on its own, and the passes are still merged by vote. For the paper analyzer, each pass in `analysis_passes.jsonl` has a `reflection` list with the judgement and decision of each round. Reflection is off by default, and each round costs one more call.
+
 ### Pausing and Resuming
 
 **Pause** (or `reprochecker pause <run>`) stops a run inside a stage without losing work. No new papers are started, those in progress are finished and saved, and **Resume** (or `reprochecker run <run>`) processes only what is left. This also holds when the stage was being rerun or redoing every paper.
 
 | Stage running | When the pause takes effect |
 |---|---|
-| `screen_abstracts`, `acquire_fulltext`, `analyze_papers`, `assess_papers` | When the papers in progress are finished |
+| `screen_abstracts`, `acquire_fulltext`, `analyze_papers`, `assess_description`, `assess_papers` | When the papers in progress are finished |
 | `research_datasets` | When the current batch of datasets is finished |
 
 No pause is offered during `build_query` and `scopus_search`: an interrupted search starts over.
@@ -273,7 +295,9 @@ runs/<name>/
 |---|---|
 | `screen_abstracts` | `Screening_Decision`, `Screening_Reason` |
 | `acquire_fulltext` | `Fulltext_File`, `Fulltext_Source` |
-| `analyze_papers` | `Datasets`, `Methods`, `Landing_Page`, `Link_Checks`, `Analysis_Notes` |
+| `analyze_papers` | `Datasets` (each dataset with the checks of its own links), `Methods`, `Landing_Page`, `Link_Checks` (the other checked links), `Analysis_Notes` |
+| `research_datasets` | `Dataset_Access` (by dataset name) |
+| `assess_description` | `Dataset_Obtainability`, `Method_Workflow` (by name) |
 | `assess_papers` | `Reproducibility_Status`, `Reproducibility_Justification` |
 
 - **Corrections**: a human correction to a column `X` goes in a column `Human_X`. The pipeline uses the human value but keeps both.
@@ -296,7 +320,7 @@ Three files define a study. Defaults are copied from `src/reprochecker/templates
 
 | File | Contents |
 |---|---|
-| `definitions.yaml` | `study`: topic, inclusion and exclusion criteria, what counts as reference data. `classes`: label set with a definition per label (dataset roles and experiment, link access, obtainability, implementation availability, reproducibility status and its decision table). `schemas`: the agents' structured outputs, built into Pydantic models at load time |
+| `definitions.yaml` | `study`: topic, inclusion and exclusion criteria, what counts as reference data. `classes`: label set with a definition per label (dataset roles and experiment, link access, likelihood, artifact availability, implementation availability, reproducibility status and its decision table). `schemas`: the agents' structured outputs, built into Pydantic models at load time |
 | `domain_reference.md` | Background knowledge for the agents that need it (abstract screener, paper analyzer) |
 | `agents.yaml` | Domain-neutral prompts that pull in `{study.*}`, `{classes.*}` and output schemas from the definitions, plus a model per agent |
 

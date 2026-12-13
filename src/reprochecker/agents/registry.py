@@ -17,6 +17,12 @@ reference file to the system prompt.
 
 - No `tools`  -> one structured call: `model.with_structured_output(Model, include_raw=True)`,
                  re-asked with the validation error up to `llm.max_parse_retries` times.
+                 The model writes a `task_strategy` first (the leading field of the schema it is
+                 asked for), then the fields of `Model`; it is dropped from the result.
+                 Then up to `reflect_rounds` reflection rounds (`llm.reflect_rounds`, or the agent's own):
+                 the conversation continues with the answer and a request to compare it with the
+                 original request; the model says whether to revise it (`revise`) and, if so, gives the
+                 full revised answer. A "no" ends the rounds and the earlier answer stands.
 - With `tools` -> `langchain.agents.create_agent(..., response_format=Model)`.
 """
 
@@ -26,11 +32,11 @@ import hashlib
 import re
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import yaml
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from ..config import RunConfig
 from ..definitions import Definitions
@@ -48,13 +54,8 @@ AGENT_INPUTS: dict[str, set[str]] = {
     "link_checker": {"url", "name", "resolution", "cited_by", "title", "authors", "doi", "abstract", "datasets", "methods",
                      "method_summary"},
     "dataset_availability_checker": {"missing_datasets", "covered_datasets"},
-    "report_elaborator": {
-        "datasets",
-        "methods",
-        "landing_page",
-        "link_checks",
-        "dataset_access_reference",
-    },
+    "description_assessor": {"datasets", "methods", "link_checks", "paper_text"},
+    "report_elaborator": {"datasets", "methods", "landing_page", "link_checks"},
 }
 
 # Tool name -> factory returning a LangChain tool. Filled in as stages are migrated.
@@ -69,6 +70,37 @@ def _tool(name: str) -> Callable[[], Any]:
 TOOL_FACTORIES: dict[str, Callable[[], Any] | None] = {"fetch_url": _tool("fetch_url"), "web_search": _tool("web_search")}
 
 
+STRATEGY_FIELD = "task_strategy"
+STRATEGY_DESCRIPTION = (
+    "Write this field first in at most 150 words. Describe in detail how you will perform "
+    "the task for this input: what should you consider, what you will look at, in which order, in plain text."
+)
+
+
+REFLECT_PROMPT = (
+    "Compare your previous answer with the original request. How do you judge it? Would you recommend different "
+    "values, or structure it in a different way? Set `revise` to true only if you would change it, and then give "
+    "the complete revised answer in `revised`. Otherwise set `revise` to false and leave `revised` empty."
+)
+
+
+def reflection_model(model: type[BaseModel]) -> type[BaseModel]:
+    """What the model returns in a reflection round: its judgement, whether to revise, and the revised answer."""
+    return create_model(
+        "Reflection",
+        critique=(str, Field(description="Your judgement of the previous answer against the original request.")),
+        revise=(bool, Field(description="True if you would change the previous answer; false to keep it as it is.")),
+        revised=(Optional[model], Field(default=None, description="The complete revised answer. Empty if revise is false.")),
+    )
+
+
+def with_strategy(model: type[BaseModel]) -> type[BaseModel]:
+    """`model` with a leading free-text `task_strategy` field, so the model plans before it answers."""
+    fields: dict[str, Any] = {STRATEGY_FIELD: (str, Field(description=STRATEGY_DESCRIPTION))}
+    fields.update({n: (f.annotation, f) for n, f in model.model_fields.items() if n != STRATEGY_FIELD})
+    return create_model(model.__name__, __config__=model.model_config, __doc__=model.__doc__, **fields)
+
+
 class AgentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -79,6 +111,7 @@ class AgentSpec(BaseModel):
     temperature: float | None = None
     model_kwargs: dict[str, Any] = Field(default_factory=dict)
     domain_reference: bool = False
+    reflect_rounds: int | None = Field(default=None, ge=0)  # None: the run's `llm.reflect_rounds`
     context_files: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
 
@@ -162,21 +195,51 @@ class Agent:
             raise AgentConfigError(f"{self.name}: missing inputs {sorted(missing)}")
         return render(self.prompt_template, inputs)
 
-    def invoke(self, inputs: dict[str, Any], *, metadata: dict[str, Any] | None = None) -> BaseModel:
+    @property
+    def reflect_rounds(self) -> int:
+        own = self.spec.reflect_rounds
+        return self.run_config.llm.reflect_rounds if own is None else own
+
+    def invoke(self, inputs: dict[str, Any], *, metadata: dict[str, Any] | None = None,
+               rounds: list[dict[str, Any]] | None = None) -> BaseModel:
+        """The agent's answer. `rounds`, if given, is filled with what each reflection round decided."""
         run_config = {"metadata": {"agent": self.name, **(metadata or {})}, "run_name": self.name}
         messages = [SystemMessage(self.system_prompt), HumanMessage(self.render_prompt(inputs))]
         if self.spec.tools:
             return self._invoke_tool_agent(messages, run_config)
-        return self._invoke_structured(messages, run_config)
+        answer = self._invoke_structured(messages, run_config)
+        return self._reflect(messages, answer, run_config, rounds)
+
+    def _reflect(self, messages: list, answer: BaseModel, run_config: dict, rounds: list[dict[str, Any]] | None) -> BaseModel:
+        """Up to `reflect_rounds` rounds of 'compare the answer with the request; revise it or keep it'."""
+        runnable = self.llm.with_structured_output(reflection_model(self.output_model), include_raw=False)
+        for n in range(1, self.reflect_rounds + 1):
+            messages = [*messages, AIMessage(answer.model_dump_json()), HumanMessage(REFLECT_PROMPT)]
+            cfg = {**run_config, "metadata": {**run_config["metadata"], "reflection_round": n}}
+            try:
+                verdict = runnable.invoke(messages, config=cfg)
+            except Exception as e:                  # a failed reflection never costs the answer already in hand
+                if rounds is not None:
+                    rounds.append({"round": n, "error": str(e)[:300]})
+                break
+            revised = verdict.revise and verdict.revised is not None
+            if rounds is not None:
+                rounds.append({"round": n, "critique": verdict.critique, "revised": revised})
+            if not revised:
+                break
+            answer = verdict.revised
+        return answer
 
     def _invoke_structured(self, messages: list, run_config: dict) -> BaseModel:
-        runnable = self.llm.with_structured_output(self.output_model, include_raw=True)
+        planned = with_strategy(self.output_model)
+        runnable = self.llm.with_structured_output(planned, include_raw=True)
         attempts = self.run_config.llm.max_parse_retries + 1
         last_error: Any = None
         for _ in range(attempts):
             result = runnable.invoke(messages, config=run_config)
             if result.get("parsed") is not None:
-                return result["parsed"]
+                answer = result["parsed"].model_dump(exclude={STRATEGY_FIELD})
+                return self.output_model.model_validate(answer)
             last_error = result.get("parsing_error")
             raw = result.get("raw")
             messages = [
