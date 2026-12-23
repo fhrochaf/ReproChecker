@@ -207,16 +207,19 @@ def merge_analyses(passes: list[dict], min_votes: int, method_merge: str) -> tup
 
 
 # ---------------------------------------------------------------- links
-def link_entries(datasets: list[dict], methods: list[dict], landing: dict | None) -> list[tuple[str, dict]]:
-    """(kind, entry) for every finding that can carry a link, methods first."""
-    groups = (("method", methods), ("dataset", datasets), ("landing page link", (landing or {}).get("links", [])))
+def link_entries(datasets: list[dict], methods: list[dict], landing: dict | None,
+                 paper_links: list[dict] | None = None) -> list[tuple[str, dict]]:
+    """(kind, entry) for every finding that can carry a link: the paper's own links first, then methods."""
+    groups = (("paper link", paper_links), ("method", methods), ("dataset", datasets),
+              ("landing page link", (landing or {}).get("links", [])))
     return [(kind, e) for kind, items in groups for e in items or [] if isinstance(e, dict)]
 
 
-def collect_links(datasets: list[dict], methods: list[dict], landing: dict | None, limit: int) -> list[str]:
+def collect_links(datasets: list[dict], methods: list[dict], landing: dict | None, limit: int,
+                  paper_links: list[dict] | None = None) -> list[str]:
     """Each distinct URL once per paper (normalised), however many findings give it."""
     seen, out = set(), []
-    candidates = [e.get("link") for _, e in link_entries(datasets, methods, landing)]
+    candidates = [e.get("link") for _, e in link_entries(datasets, methods, landing, paper_links)]
     for link in candidates:
         for url in URL_RE.findall(link or ""):
             u = url.rstrip(".,;")
@@ -226,20 +229,22 @@ def collect_links(datasets: list[dict], methods: list[dict], landing: dict | Non
     return out[:limit]
 
 
-def name_of(url: str, datasets: list[dict], methods: list[dict], landing: dict | None) -> str:
+def name_of(url: str, datasets: list[dict], methods: list[dict], landing: dict | None,
+            paper_links: list[dict] | None = None) -> str:
     """The name the paper or its landing page gives a link (the first finding that names it)."""
     key = _norm_url(url)
-    for _, e in link_entries(datasets, methods, landing):
+    for _, e in link_entries(datasets, methods, landing, paper_links):
         if any(_norm_url(u.rstrip(".,;")) == key for u in URL_RE.findall(e.get("link") or "")):
             return e.get("name", "")
     return ""
 
 
-def cited_by(url: str, datasets: list[dict], methods: list[dict], landing: dict | None) -> str:
+def cited_by(url: str, datasets: list[dict], methods: list[dict], landing: dict | None,
+             paper_links: list[dict] | None = None) -> str:
     """Which findings give this link, and what they say it is (for the link checker)."""
     key = _norm_url(url)
     lines = []
-    for kind, e in link_entries(datasets, methods, landing):
+    for kind, e in link_entries(datasets, methods, landing, paper_links):
         if any(_norm_url(u.rstrip(".,;")) == key for u in URL_RE.findall(e.get("link") or "")):
             label = next((", ".join(v) if isinstance(v, list) else str(v)
                           for k in ("roles", "role", "implementation_origin", "artifact_kind") if (v := e.get(k))), "")
@@ -253,35 +258,86 @@ def _urls(link: str | None) -> set[str]:
 
 
 def attach_link_checks(datasets: list[dict], methods: list[dict], landing: dict | None,
-                       checks: list[dict]) -> list[dict]:
+                       checks: list[dict], paper_links: list[dict] | None = None) -> list[dict]:
     """Give each dataset the checks of its own links (`link_assessment`); return the checks that stay in the pool.
 
     A check belongs to a dataset when its address is the dataset's link or when its `provides` names the dataset,
     so a link the paper prints in another form (or not at all) still reaches the dataset it gives.
 
-    A check stays in the pool (the link checks of the paper) when a method or the landing page cites its link, or
-    when it provides a method. A link cited only by datasets is told by the datasets alone.
+    A check stays in the pool (the link checks of the paper) unless only datasets tell of it: a check of no dataset
+    always stays (a link found on another page, whatever it gives), and one of a dataset stays when a paper link,
+    a method or the landing page cites its address or when it provides a method.
     """
+    attached: set[int] = set()
     for d in datasets:
         own, name = _urls(d.get("link")), _key_method(d.get("name", ""))
-        d["link_assessment"] = [c for c in checks if _norm_url(c.get("url", "")) in own
-                                or any(_key_method(n) == name for n in c.get("provides") or [])] or None
-    others = set().union(*(_urls(e.get("link")) for e in [*methods, *((landing or {}).get("links") or [])]
+        mine = [c for c in checks if _norm_url(c.get("url", "")) in own
+                or any(_key_method(n) == name for n in c.get("provides") or [])]
+        attached.update(id(c) for c in mine)
+        d["link_assessment"] = mine or None
+    others = set().union(*(_urls(e.get("link")) for e in [*methods, *(paper_links or []), *((landing or {}).get("links") or [])]
                             if isinstance(e, dict)))
     method_names = {_key_method(m.get("name", "")) for m in methods}
-    return [c for c in checks if _norm_url(c.get("url", "")) in others
+    return [c for c in checks if id(c) not in attached or _norm_url(c.get("url", "")) in others
             or any(_key_method(n) in method_names for n in c.get("provides") or [])]
 
 
+def all_link_checks(datasets: list[dict], checks: list[dict]) -> list[dict]:
+    """Every check of a paper once per address: the stored `checks`, plus any a dataset still carries as
+    `link_assessment` (an analysis made before the links had a stage of their own)."""
+    seen: dict[str, dict] = {}
+    for c in [*checks, *(c for d in datasets for c in d.get("link_assessment") or [])]:
+        seen.setdefault(_norm_url(c.get("url", "")), c)
+    return list(seen.values())
+
+
+def printed_links(entries: list[dict], text: "PaperText") -> tuple[list[dict], list[str]]:
+    """The links of `entries` once per address, with the names and kinds of its entries merged.
+
+    Only addresses printed in the text or behind one of its hyperlinks are kept. Returns (kept, left out).
+    """
+    kept: dict[str, dict] = {}
+    left_out: list[str] = []
+    for e in entries:
+        link = (e.get("link") or "").strip()
+        urls = [u.rstrip(".,;") for u in URL_RE.findall(link)]
+        if not urls:
+            continue
+        if not text.has_link(link):
+            left_out.append(link)
+            continue
+        for u in urls:
+            mine = kept.setdefault(_norm_url(u), {"name": e.get("name") or "", "artifact_kind": [], "link": u})
+            mine["artifact_kind"] = list(dict.fromkeys([*mine["artifact_kind"], *(e.get("artifact_kind") or [])]))
+            if e.get("name") and e["name"] not in mine["name"]:
+                mine["name"] = "; ".join(x for x in (mine["name"], e["name"]) if x)
+    return list(kept.values()), left_out
+
+
+def split_link_checks(datasets: list[dict], methods: list[dict], landing: dict | None,
+                      checks: list[dict], paper_links: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """(the checks of each dataset's links as `[{name, link_assessment}]`, the checks that stay in the paper's pool).
+
+    The rules are those of `attach_link_checks`; the datasets are not changed.
+    """
+    copies = [dict(d) for d in datasets]
+    pool = attach_link_checks(copies, methods, landing, checks, paper_links)
+    return [{"name": d.get("name", ""), "link_assessment": d.get("link_assessment")} for d in copies], pool
+
+
 def compose_datasets(datasets: list[dict], access: list[dict] | None = None,
-                     obtainability: list[dict] | None = None) -> list[dict]:
-    """Each dataset with its dataset access and obtainability assessment (matched by name), as the report shows it."""
+                     obtainability: list[dict] | None = None, links: list[dict] | None = None) -> list[dict]:
+    """Each dataset with its dataset access and obtainability assessment (matched by name), as the report shows it.
+
+    `links` (the checks of each dataset's links) replace the `link_assessment` a dataset may carry from an
+    analysis made before the links had a stage of their own; without them the dataset keeps its own.
+    """
     def by_name(items: list[dict] | None) -> dict[str, dict]:
         return {i.get("name", ""): {k: v for k, v in i.items() if k != "name"} for i in items or []}
 
-    acc, obt = by_name(access), by_name(obtainability)
-    return [{**d, "dataset_access": acc.get(d.get("name", "")), "obtainability_assessment": obt.get(d.get("name", ""))}
-            for d in datasets]
+    acc, obt, lnk = by_name(access), by_name(obtainability), by_name(links)
+    return [{**d, **lnk.get(d.get("name", ""), {}), "dataset_access": acc.get(d.get("name", "")),
+             "obtainability_assessment": obt.get(d.get("name", ""))} for d in datasets]
 
 
 SIGNIN_URL_RE = re.compile(r"(^|[./-])(accounts?|login|log-in|signin|sign-in|sso|oauth|auth)([./?#-]|$)", re.I)

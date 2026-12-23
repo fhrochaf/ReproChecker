@@ -1,7 +1,8 @@
 """Project-level graph.
 
     START -> build_query -> review -> scopus_search -> review -> screen_abstracts -> review
-          -> acquire_fulltext -> review -> analyze_papers -> review -> research_datasets -> review
+          -> acquire_fulltext -> review -> analyze_papers -> review -> check_links -> review
+          -> research_datasets -> review
           -> assess_description -> review -> assess_papers -> review -> export -> review -> finish -> END
 
 Each gate routes to the next stage (approve), back to its stage (rerun) or to
@@ -24,6 +25,7 @@ PIPELINE = [
     ("screen_abstracts", paper_nodes.screen_abstracts),
     ("acquire_fulltext", paper_nodes.acquire_fulltext),
     ("analyze_papers", paper_nodes.analyze_papers),
+    ("check_links", paper_nodes.check_links),
     ("research_datasets", paper_nodes.research_datasets),
     ("assess_description", paper_nodes.assess_description),
     ("assess_papers", paper_nodes.assess_papers),

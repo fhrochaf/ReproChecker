@@ -50,6 +50,7 @@ AGENT_INPUTS: dict[str, set[str]] = {
     "query_builder": {"request", "feedback"},
     "abstract_screener": {"title", "abstract", "feedback"},
     "paper_analyzer": {"paper_text", "feedback"},
+    "link_finder": {"paper_text", "pdf_links"},
     "availability_web_checker": {"doi_url", "page_text"},
     "link_checker": {"url", "name", "resolution", "cited_by", "title", "authors", "doi", "abstract", "datasets", "methods",
                      "method_summary"},

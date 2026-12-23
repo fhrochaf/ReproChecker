@@ -241,7 +241,7 @@ def check_definitions(data: dict, agents_text: str) -> list[str]:
 # ---------------------------------------------------------------- agents
 AGENT_LABELS = {
     "query_builder": "Query builder", "abstract_screener": "Abstract screener", "paper_analyzer": "Paper analyst",
-    "availability_web_checker": "Landing page checker", "link_checker": "Link checker",
+    "link_finder": "Link finder", "availability_web_checker": "Landing page checker", "link_checker": "Link checker",
     "dataset_availability_checker": "Dataset access checker", "description_assessor": "Description assessor",
     "report_elaborator": "Report writer",
 }

@@ -27,6 +27,7 @@ STAGES: tuple[str, ...] = (
     "screen_abstracts",
     "acquire_fulltext",
     "analyze_papers",
+    "check_links",
     "research_datasets",
     "assess_description",
     "assess_papers",
@@ -46,6 +47,7 @@ class GateConfig(BaseModel):
     screen_abstracts: GateMode = Field("review", description="Review abstract screening decisions.")
     acquire_fulltext: GateMode = Field("review", description="Pause to add missing PDFs by hand.")
     analyze_papers: GateMode = Field("auto", description="Review per-paper dataset/method analyses.")
+    check_links: GateMode = Field("auto", description="Review the landing pages and the checked links.")
     research_datasets: GateMode = Field("review", description="Review new dataset availability entries.")
     assess_description: GateMode = Field("auto", description="Review the description assessments of the datasets and methods.")
     assess_papers: GateMode = Field("review", description="Review the final per-paper reproducibility reports.")
@@ -81,7 +83,7 @@ class ScopusConfig(BaseModel):
 
 
 class PaperConfig(BaseModel):
-    multi_run_count: int = Field(3, ge=1, description="Independent analysis passes per paper, merged by vote.")
+    multi_run_count: int = Field(0, ge=1, description="Independent analysis passes per paper, merged by vote.")
     max_retries_per_paper: int = Field(
         3, ge=0, description="Retries per paper per stage before it's flagged FAILED in scopus_search.csv."
     )

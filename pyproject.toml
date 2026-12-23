@@ -1,6 +1,6 @@
 [project]
 name = "reprochecker"
-version = "0.2.0.dev0"
+version = "0.3.0"
 description = "Agentic pipeline that assesses whether research methods can potentially be reproduced from their shared code and data"
 requires-python = ">=3.10,<3.14"
 dependencies = [

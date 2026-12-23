@@ -20,6 +20,7 @@ LABELS = {
     "screen_abstracts": "Abstract screening",
     "acquire_fulltext": "Publication retrieval",
     "analyze_papers": "Paper analysis",
+    "check_links": "Links",
     "research_datasets": "Dataset access",
     "assess_description": "Description",
     "assess_papers": "Assessment",
@@ -39,7 +40,7 @@ STATE_LABELS = {
 }
 # Stages that keep their results when stopped halfway. The others are quick, or (the Scopus
 # search) start over, so no pause is offered while they run.
-PAUSABLE_STAGES = ("screen_abstracts", "acquire_fulltext", "analyze_papers", "research_datasets",
+PAUSABLE_STAGES = ("screen_abstracts", "acquire_fulltext", "analyze_papers", "check_links", "research_datasets",
                    "assess_description", "assess_papers")
 
 
@@ -68,6 +69,8 @@ def _summary(key: str, st: dict) -> str:
         return f"{st.get('retrieved', 0):,} of {st.get('sought', 0):,} publications found" + _failed(st)
     if key == "analyze_papers":
         return f"{st.get('analyzed', 0):,} papers analysed" + _failed(st)
+    if key == "check_links":
+        return f"{st.get('checked', 0):,} papers with their links checked" + _failed(st)
     if key == "research_datasets":
         return f"{st.get('reference_entries', 0):,} datasets in the reference" + _failed(st)
     if key == "assess_description":

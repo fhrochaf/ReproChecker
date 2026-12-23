@@ -88,8 +88,13 @@ def write_masterlist(df: pd.DataFrame, path: Path, wait_s: float = 30.0) -> None
             time.sleep(1.0)
 
 
+# Columns that only a later stage fills in. Empty, they leave a fingerprint as it was made before the column existed.
+OPTIONAL_COLUMNS = frozenset({"Paper_Links"})
+
+
 def row_fingerprint(row: pd.Series, columns: list[str] | None = None) -> str:
-    parts = [" ".join(str(row.get(c, "")).split()) for c in (columns or FINGERPRINT_COLUMNS)]
+    parts = [" ".join(str(row.get(c, "")).split()) for c in (columns or FINGERPRINT_COLUMNS)
+             if c not in OPTIONAL_COLUMNS or str(row.get(c, "")).strip()]
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 

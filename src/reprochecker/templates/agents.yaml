@@ -186,6 +186,51 @@ agents:
       {paper_text}
     output_model: PaperAnalysis
 
+  link_finder:
+    domain_reference: false
+    system_prompt: |
+      Task: find the links a publication gives to the code and the data of
+      its work, so that they can be checked.
+
+      Limits:
+      - Use only the paper text and the hyperlink addresses below.
+      - Never construct, complete or guess an address.
+    prompt: |
+      Steps:
+      1. Read the whole text, including the data and code availability
+         statements, supplementary notes, footnotes, captions,
+         acknowledgements and the reference list.
+      2. List every address that gives, or is meant to give, access to code,
+         scripts, trained models or weights, configuration files, datasets,
+         labels or inventories, or supplementary material of the work: code
+         repositories, data archives and records (including the DOI of a data
+         record), cloud-drive shares, data portals and project pages.
+      3. For each, give a short name and the kinds of artifact it gives.
+
+      Rules:
+      - Give each address once, exactly as printed. If the layout cut or
+        broke the printed address, or only its words are printed, give the
+        matching address from the hyperlink list.
+      - Include links to code or data of other authors that the paper says it
+        used (the page of a public dataset, a published repository). Leave
+        out links to articles, reports and other citations, licences, badges,
+        publisher and journal pages, affiliations and e-mail addresses.
+      - Keep an address that points to a repository, record, archive or drive
+        even if the text does not say what it holds; judge the kind from the
+        address.
+      - Return an empty list if there are none.
+
+      Output fields and labels:
+      {PaperLinks}
+
+      Input:
+      Hyperlink addresses of the document (one per line):
+      {pdf_links}
+
+      Paper text:
+      {paper_text}
+    output_model: PaperLinks
+
   availability_web_checker:
     system_prompt: |
       Task: read a publication's landing page and record the availability of

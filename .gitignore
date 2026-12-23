@@ -238,3 +238,6 @@ docs/*
 !docs/images/
 CHANGELOG.md
 .gitignore
+notebooks/
+scripts/
+scripts/

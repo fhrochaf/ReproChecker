@@ -382,7 +382,7 @@ schemas:
       A dataset as stored for a paper: the analysis of the dataset with the check of its link. Its dataset access
       and obtainability assessment are added to the report from their own columns.
     fields:
-      link_assessment: {type: "list[LinkRecord]", optional: true, description: "The checked links of the dataset, one record each (what each gives and whether it belongs to the publication). Null when the dataset has no link."}
+      link_assessment: {type: "list[LinkRecord]", optional: true, description: "The checked links of the dataset, one record each (what each gives and whether it belongs to the publication), read from the paper's link checks. Null when none was checked for it."}
 
   Method:
     description: >-
@@ -417,6 +417,13 @@ schemas:
       name: {type: str, description: "Short name or label of the artifact, as the publication gives it"}
       artifact_kind: {type: "list[artifact_kind]"}
       link: {type: str, optional: true, description: "The exact retrieval URL as printed in the publication, or null. Never construct or guess a URL."}
+
+  PaperLinks:
+    description: >-
+      The links a publication gives to the code and the data of its work, found in its text and hyperlinks,
+      whichever dataset or method they belong to.
+    fields:
+      links: {type: "list[Link]", description: "Every address of code, scripts, models, configuration, datasets, labels or supplementary material the publication gives or uses, once each. Empty list if none."}
 
   LandingPageAvailability:
     description: >-
@@ -455,6 +462,13 @@ schemas:
       specifies: {type: "list[str]", optional: true}
       found_links: {type: "list[str]", optional: true}
       evidence: {type: str}
+      found_on: {type: str, optional: true, description: "The checked page that printed this link; null for a link the publication itself gives."}
+
+  DatasetLinkChecks:
+    description: The checks of the links of one dataset, read from the paper's link checks when the report is built.
+    fields:
+      name: {type: str, description: "The dataset's name."}
+      link_assessment: {type: "list[LinkRecord]", optional: true, description: "The checked links of the dataset, one record each. Null when none was checked for it."}
 
   DatasetAccess:
     description: Real-world access status of a named dataset.
@@ -488,18 +502,16 @@ schemas:
       reasoning: {type: str, description:
                   "How well the paper lets a reader rebuild the method's workflow, from its description alone
                   (an available implementation is not a description). The elements are: (a) the steps in order,
-                  with their inputs and outputs; (b) the decision component with its values: for RULE_BASED, every
-                  threshold, rule constant and parameter (e.g. a segmentation scale), including those calibrated on data;
-                  for MACHINE_LEARNING, the features, the classifier and its hyperparameters; for DEEP_LEARNING, the architecture
-                  (or the base and the changes made to it) and the loss; (c) the data and its preprocessing; (d) for
+                  with their inputs and outputs; (b) the decision component with its values: for RULE_BASED, its
+                  thresholds or rule constant;
+                  for MACHINE_LEARNING, the features, the classifier and its hyperparameters;
+                  for DEEP_LEARNING, the architecture (or the base and the changes made to it) and the loss;
+                  (c) the data and its preprocessing; (d) for
                   MACHINE_LEARNING and DEEP_LEARNING, the training and evaluation protocol: how the training samples were
                   drawn and split, and for DEEP_LEARNING also the optimiser, learning rate, epochs or stopping rule, batch
                   and input size, and augmentation; (e) the components specific to this method. Pseudocode or a numbered algorithm
-                  is one way to state (a) and (b); the values must still be given. Judge what the authors contributed, not the base
-                  it builds on: a named public base (framework, backbone, published model) is reproducible as it is, while a change
-                  the authors made to it counts only if the paper (or an accessible checked artifact that specifies it) describes
-                  the change well enough to rebuild an equivalent; an own module whose structure or settings are not given makes it
-                  UNLIKELY. Name what is missing."}
+                  is one way to state (a) and (b); the values must still be given.
+                  Full direct reproduction is not expected, but the description must give enough for a practitioner to rebuild an equivalent method that behaves as described."}
       likelihood: {type: likelihood, optional: true, description: "Only when the method's implementation is not given by an accessible checked link; otherwise null (its artifact decides)."}
 
   DescriptionAssessment:
@@ -550,6 +562,8 @@ report:
       source: Datasets
       model: "list[DatasetRecord]"
       join:
+        # derived from Link_Checks when the report is built (not a stored column)
+        - {key: name, source: Dataset_Link_Checks, model: "list[DatasetLinkChecks]"}
         - {key: name, source: Dataset_Access, into: dataset_access, model: "list[DatasetAccess]"}
         - {key: name, source: Dataset_Obtainability, into: obtainability_assessment, model: "list[ObtainabilityAssessment]"}
         - {key: name, source: Assessment_Report, path: datasets, model: "list[DatasetAssessment]"}

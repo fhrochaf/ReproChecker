@@ -23,6 +23,7 @@ An agentic pipeline that audits a body of scientific literature for **potential 
 - [Project Structure](#-project-structure)
 - [Development](#-development)
 - [License](#-license)
+- [Contact](#-contact)
 
 ## 🔎 Overview
 
@@ -50,8 +51,8 @@ The pipeline is **domain-neutral**. What counts as a dataset, a method or a repr
 
 ### Paper Analysis
 - **Abstract screening** with a reason for all the inclusion or exclusion.
-- **Multi-pass extraction** of datasets and methods, merged by vote, with each reported link checked against the full text. A page of the publication that prints links to its data or code (a repository README, for example) has those links checked one step further.
-- **Link checking**: landing pages, code repositories and data links are resolved and inspected.
+- **Multi-pass extraction** of datasets and methods, merged by vote, with each reported link checked against the full text.
+- **Link checking**, in its own stage: a page of the publication that prints links to its data or code (a repository README, for example) has those links checked one step further. Landing pages, code repositories and data links are resolved and inspected.
 - **Dataset availability research**: web search for how each external dataset can be obtained (free, paid, restricted).
 - **Description assessment**: one pass over the paper judges, per dataset, how likely it is to be obtained as the paper used it (period, extent, records, selection, splits) and, per method, how likely its workflow is to be rebuilt from the description alone (LIKELY or UNLIKELY, with the reasoning).
 
@@ -101,6 +102,7 @@ TAVILY_API_KEY=your_key        # web search and page reading for the agents
 # Optional
 SCOPUS_INSTTOKEN=your_token    # Scopus COMPLETE view outside an entitled network
 UNPAYWALL_EMAIL=your_email     # download open-access PDFs from Unpaywall
+GITHUB_TOKEN=your_token        # read more than 60 GitHub requests an hour
 REPROCHECKER_RUNS_DIR=./runs   # where run directories are created
 ```
 
@@ -111,6 +113,12 @@ REPROCHECKER_RUNS_DIR=./runs   # where run directories are created
 | `TAVILY_API_KEY` | Web search for dataset availability, and reading web pages; without it, pages are fetched directly |
 | `SCOPUS_INSTTOKEN` | Optional. The Scopus `COMPLETE` view (which includes abstracts) needs an institutional network or this token |
 | `UNPAYWALL_EMAIL` | Optional. Contact e-mail Unpaywall requires, to download open-access PDFs |
+| `GITHUB_TOKEN` | Optional. Reading repositories through the GitHub API is limited to 60 requests an hour without it; one repository takes about four. A token with no permissions is enough |
+
+GitHub repositories (and their directories) and Zenodo records are read from their public APIs (a private-link token in a Zenodo address is not sent; a restricted record, or one with no visible files, is read as a web page), so
+the agents see every file, the releases or related identifiers, and the README or description.
+Other pages are read with Tavily Extract or a direct request. If GitHub does not answer, the
+repository page is requested directly and marked as possibly incomplete.
 
 ### Obtaining Credentials
 
@@ -152,11 +160,12 @@ uv run reprochecker rerun my_run -f "also include Y"
 | 2 | `scopus_search` | Retrieves all records via the Scopus Search API into the masterlist, `scopus_search.csv` |
 | 3 | `screen_abstracts` | An agent decides from each abstract whether the paper is in scope, with a reason |
 | 4 | `acquire_fulltext` | Finds each included paper's full text in your publications directory, or downloads it |
-| 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods, which are merged by vote; links are cleaned of PDF text damage, resolved and inspected |
-| 6 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus). It gets each dataset's name, the source the paper names for it and how the paper describes it, to tell which product it is; the reference is matched by exact name or acronym, never by similar names. A dataset the authors prepared (STUDY) is not searched; it gets the reference's route to the sources named in its `derived_from`, when the reference holds them |
-| 7 | `assess_description` | One pass per paper over its full text, datasets (with their link checks and dataset access) and methods: how likely each dataset is to be obtained and each method to be rebuilt as the paper describes it |
-| 8 | `assess_papers` | Decides which dataset and method artifacts were made available directly, and places the paper on the reproducibility scale (see below) |
-| 9 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
+| 5 | `analyze_papers` | Several independent passes over the full text extract the datasets and methods, which are merged by vote; the links they print are cleaned of PDF text damage |
+| 6 | `check_links` | Reads the publication's landing page (web availability); an agent (`link_finder`) reads the full text and hyperlinks for the links the paper gives to its code and data, whichever dataset or method they belong to; then every such link, the links of datasets and methods and those of the landing page are resolved and inspected. A page of the publication that prints links to its data or code, such as a repository README, has those links checked one step further, and the checks of these followed links are all kept (`found_on` names the page that printed each). A paper is checked again when its datasets or methods change, or when its `Link_Checks` cell is emptied |
+| 7 | `research_datasets` | An agent researches how each external dataset can be obtained (once for the whole corpus). It gets each dataset's name, the source the paper names for it and how the paper describes it, to tell which product it is; the reference is matched by exact name or acronym, never by similar names. A dataset the authors prepared (STUDY) is not searched; it gets the reference's route to the sources named in its `derived_from`, when the reference holds them |
+| 8 | `assess_description` | One pass per paper over its full text, datasets (with their link checks and dataset access) and methods: how likely each dataset is to be obtained and each method to be rebuilt as the paper describes it |
+| 9 | `assess_papers` | Decides which dataset and method artifacts were made available directly, and places the paper on the reproducibility scale (see below) |
+| 10 | `export` | Writes `summary.json`: corpus flow, classes, approaches, failures and human corrections |
 
 Each stage is followed by a **review gate**. At a gate you can:
 
@@ -204,7 +213,7 @@ With `llm.reflect_rounds` above 0 (an agent can set its own `reflect_rounds` in 
 
 | Stage running | When the pause takes effect |
 |---|---|
-| `screen_abstracts`, `acquire_fulltext`, `analyze_papers`, `assess_description`, `assess_papers` | When the papers in progress are finished |
+| `screen_abstracts`, `acquire_fulltext`, `analyze_papers`, `check_links`, `assess_description`, `assess_papers` | When the papers in progress are finished |
 | `research_datasets` | When the current batch of datasets is finished |
 
 No pause is offered during `build_query` and `scopus_search`: an interrupted search starts over.
@@ -295,7 +304,8 @@ runs/<name>/
 |---|---|
 | `screen_abstracts` | `Screening_Decision`, `Screening_Reason` |
 | `acquire_fulltext` | `Fulltext_File`, `Fulltext_Source` |
-| `analyze_papers` | `Datasets` (each dataset with the checks of its own links), `Methods`, `Landing_Page`, `Link_Checks` (the other checked links), `Analysis_Notes` |
+| `analyze_papers` | `Datasets`, `Methods`, `Analysis_Notes` |
+| `check_links` | `Landing_Page`, `Paper_Links` (the code and data links of the text), `Link_Checks` (every checked link, once; a dataset's links and the paper's other links are read from it when a stage or the report needs them) |
 | `research_datasets` | `Dataset_Access` (by dataset name) |
 | `assess_description` | `Dataset_Obtainability`, `Method_Workflow` (by name) |
 | `assess_papers` | `Reproducibility_Status`, `Reproducibility_Justification` |
@@ -351,6 +361,12 @@ ReproChecker/
 ## 📄 License
 
 This project is licensed under the GNU General Public License v3.0. See [LICENSE.txt](LICENSE.txt).
+
+## ✉ Contact
+
+Flávio Rocha — [fhrochaf@gmail.com](mailto:fhrochaf@gmail.com)
+
+Questions, suggestions and bug reports are welcome; issues can also be opened on the [GitHub repository](https://github.com/fhrochaf/ReproChecker).
 
 ## 🏷 Keywords
 

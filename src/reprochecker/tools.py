@@ -9,10 +9,14 @@ from urllib.parse import urljoin
 import httpx
 from langchain_core.tools import tool
 
+from .repositories import Unavailable, github_target, repository_page
+
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0 Safari/537.36")
 # Pages are cut only beyond this size (a full article page is ~50-120k characters).
 MAX_PAGE_CHARS = 250_000
+# A response is read only up to this size: a link may point to a data archive of many gigabytes.
+MAX_BODY_BYTES = 5_000_000
 
 
 class _TextExtractor(HTMLParser):
@@ -50,23 +54,39 @@ class _TextExtractor(HTMLParser):
         return "\n".join(l for l in lines if l)
 
 
+def html_text(markup: str, base: str) -> str:
+    """Readable text of an HTML fragment, links kept."""
+    p = _TextExtractor(base)
+    p.feed(markup)
+    p.close()
+    return p.text()
+
+
 def fetch_page(url: str, timeout: float = 30.0) -> tuple[int | None, str, str]:
     """(HTTP status, final URL, readable text). Status None when the request failed."""
     try:
-        with httpx.Client(follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT}) as c:
-            r = c.get(url)
+        with httpx.Client(follow_redirects=True, timeout=timeout, headers={"User-Agent": USER_AGENT}) as c, \
+                c.stream("GET", url) as r:
+            ctype = r.headers.get("content-type", "")
+            readable = not ctype or any(k in ctype for k in ("html", "xml", "json")) or ctype.startswith("text/")
+            if readable:
+                data = bytearray()
+                for chunk in r.iter_bytes():
+                    data += chunk
+                    if len(data) > MAX_BODY_BYTES:
+                        break
+                text = bytes(data[:MAX_BODY_BYTES]).decode(r.encoding or "utf-8", errors="replace")
+                size = f"{len(data)} bytes read" + (", cut" if len(data) > MAX_BODY_BYTES else "")
+            else:
+                size = r.headers.get("content-length", "unknown size")
+            status, final = r.status_code, str(r.url)
     except httpx.HTTPError as e:
         return None, url, f"Request failed: {type(e).__name__}"
-    ctype = r.headers.get("content-type", "")
+    if not readable:
+        return status, final, f"(non-text content: {ctype}, {size} bytes; not downloaded)"
     if "html" in ctype or "xml" in ctype or not ctype:
-        p = _TextExtractor(str(r.url))
-        p.feed(r.text)
-        body = p.text()
-    elif ctype.startswith("text/") or "json" in ctype:
-        body = r.text
-    else:
-        body = f"(non-text content: {ctype}, {len(r.content)} bytes)"
-    return r.status_code, str(r.url), body
+        return status, final, html_text(text, final)
+    return status, final, text
 
 
 def tavily_extract(url: str, timeout: float = 20.0) -> str | None:
@@ -87,15 +107,27 @@ def tavily_extract(url: str, timeout: float = 20.0) -> str | None:
 def read_page(url: str, max_chars: int = MAX_PAGE_CHARS) -> str:
     """A page's full readable text with links kept, headed by how it was retrieved.
 
-    Tavily Extract first (clean markdown), a direct request if that is unavailable or fails.
+    GitHub repositories and Zenodo records are read from their APIs (`repositories.py`). Other
+    pages: Tavily Extract first (clean markdown), a direct request if that is unavailable or fails.
+    A repository whose API did not answer is requested directly, since extraction drops its file list.
     The text is cut only beyond `max_chars`, and the cut is marked.
     """
-    body = tavily_extract(url)
-    if body:
-        head = f"URL: {url}\nRetrieved via: Tavily Extract\n"
-    else:
+    failed, body = None, None
+    try:
+        if found := repository_page(url):
+            head, body = f"URL: {url}\nRetrieved via: {found[0]}\n", found[1]
+    except Unavailable as e:
+        failed = str(e)
+    repository = github_target(url) is not None
+    if body is None and not (failed and repository):
+        if body := tavily_extract(url):
+            head = f"URL: {url}\nRetrieved via: Tavily Extract\n"
+    if not body:
         status, final, body = fetch_page(url)
         head = f"URL: {url}\nFinal URL: {final}\nHTTP status: {status}\nRetrieved via: direct request\n"
+        if failed and repository:
+            head += (f"Note: the complete file list could not be retrieved ({failed}). This page shows at most "
+                     "the top level: do not conclude that files are absent; fetch its directories.\n")
     size = len(body)
     if size > max_chars:
         body = body[:max_chars] + f"\n... (cut at {max_chars} of {size} characters)"
