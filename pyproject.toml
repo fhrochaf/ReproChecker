@@ -1,7 +1,7 @@
 [project]
 name = "reprochecker"
 version = "0.3.0"
-description = "Agentic pipeline that assesses whether research methods can potentially be reproduced from their shared code and data"
+description = "Reproducibility readiness audit at scale: an agentic pipeline that assesses a whole corpus of literature at once for whether methods can potentially be reproduced from their shared code and data"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "fastapi>=0.162.5",
