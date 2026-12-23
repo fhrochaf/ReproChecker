@@ -4,7 +4,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![LangGraph](https://img.shields.io/badge/built%20with-LangGraph-1C3C3C.svg)](https://www.langchain.com/langgraph)
 
-![ReproChecker web interface](docs/images/ui_cover.png)
+![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
 
 A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipeline that assesses a whole corpus of literature at once, rather than one paper at a time, for **potential reproducibility**: whether the method a paper proposes could be reproduced from the code and data its authors made available.
 
@@ -152,8 +152,6 @@ uv run reprochecker rerun my_run -f "also include Y"
 
 ## 🧭 The Pipeline
 
-![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
-
 | # | Stage | What it does |
 |---|---|---|
 | 1 | `build_query` | An agent turns your request into a Scopus advanced-search query (skipped if you provide one) |
@@ -229,6 +227,8 @@ uv run reprochecker ui
 ```
 
 The interface runs locally only (bound to `127.0.0.1`). Stages run in background processes, so you can close the page and come back later.
+
+![ReproChecker web interface](docs/images/ui_cover.png)
 
 Each run page shows the pipeline as a line of stations, the flow of the corpus (records identified, screened, retrieved and assessed), and a review panel when a gate is reached:
 
