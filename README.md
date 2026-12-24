@@ -4,9 +4,11 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![LangGraph](https://img.shields.io/badge/built%20with-LangGraph-1C3C3C.svg)](https://www.langchain.com/langgraph)
 
-![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
+![ReproChecker](docs/images/reprochecker.png)
 
-A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipeline that assesses a whole corpus of literature at once, rather than one paper at a time, for **potential reproducibility**: whether the method a paper proposes could be reproduced from the code and data its authors made available.
+A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipeline that assesses a whole corpus of literature at once, rather than one paper at a time, for their potential reproducibility: whether the method a paper proposes could be reproduced from the code and data its authors made available.
+
+![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
 
 ## 📋 Table of Contents
 
@@ -27,7 +29,7 @@ A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipel
 
 ## 🔎 Overview
 
-ReproChecker does not run the code of the papers it audits. It establishes whether a reproduction **can be attempted**: are the datasets obtainable, is the authors' implementation available, and do the links in the paper still lead somewhere useful?
+ReproChecker establishes whether a reproduction can be attempted: are the datasets obtainable, is the authors' implementation available, and do the links in the paper still lead somewhere useful?
 
 You describe the literature you want to audit, or give a Scopus query directly. ReproChecker then:
 
