@@ -8,8 +8,6 @@
 
 A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipeline that assesses a whole corpus of literature at once, rather than one paper at a time, for their potential reproducibility: whether the method a paper proposes could be reproduced from the code and data its authors made available.
 
-![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
-
 ## 📋 Table of Contents
 
 - [Overview](#-overview)
@@ -28,6 +26,8 @@ A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipel
 - [Contact](#-contact)
 
 ## 🔎 Overview
+
+![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
 
 ReproChecker establishes whether a reproduction can be attempted: are the datasets obtainable, is the authors' implementation available, and do the links in the paper still lead somewhere useful?
 
@@ -153,6 +153,8 @@ uv run reprochecker rerun my_run -f "also include Y"
 ```
 
 ## 🧭 The Pipeline
+
+![ReproChecker pipeline](docs/images/reprochecker_pipeline.png)
 
 | # | Stage | What it does |
 |---|---|---|
