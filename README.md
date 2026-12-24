@@ -4,7 +4,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![LangGraph](https://img.shields.io/badge/built%20with-LangGraph-1C3C3C.svg)](https://www.langchain.com/langgraph)
 
-![ReproChecker](docs/images/reprochecker.png)
+![ReproChecker](docs/images/ReproChecker.png)
 
 A **reproducibility readiness audit at scale**. ReproChecker is an agentic pipeline that assesses a whole corpus of literature at once, rather than one paper at a time, for their potential reproducibility: whether the method a paper proposes could be reproduced from the code and data its authors made available.
 
